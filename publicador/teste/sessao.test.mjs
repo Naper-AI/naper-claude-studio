@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { RX_PAGINA_DE_LOGIN, sessaoDoTikTok } from '../comum.mjs';
+import { RX_PAGINA_DE_LOGIN, leituraDoTikTok, sessaoDoTikTok } from '../comum.mjs';
 
 const STUDIO = 'https://www.tiktok.com/tiktokstudio/upload?lang=en';
 const LOGIN = 'https://www.tiktok.com/login?redirect_url=https%3A%2F%2Fwww.tiktok.com%2Ftiktokstudio%2Fupload';
@@ -58,4 +58,11 @@ test('a página de login é a do TikTok, e não qualquer "login" no caminho', ()
   assert.equal(RX_PAGINA_DE_LOGIN.test(STUDIO), false);
   assert.equal(RX_PAGINA_DE_LOGIN.test('https://www.tiktok.com/tiktokstudio/upload?from=login'), false);
   assert.equal(RX_PAGINA_DE_LOGIN.test('https://www.tiktok.com/loginhelp'), false);
+});
+
+test('🔑 a leitura do conta.mjs: a "não logada" vai CONFIRMADA (a página de login); sem como saber, nada (vira ok: false)', () => {
+  assert.deepEqual(leituraDoTikTok({ username: 'ana', deslogada: false }), { logada: true, usuario: '@ana' });
+  assert.deepEqual(leituraDoTikTok({ username: null, deslogada: true }), { logada: false, confirmada: true });
+  assert.equal(leituraDoTikTok({ username: null, deslogada: false }), null);
+  assert.equal(leituraDoTikTok(null), null);
 });
