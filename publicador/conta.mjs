@@ -1,23 +1,31 @@
 // Diz quais contas estão logadas no Chrome do Naper Studio (TikTok e YouTube Studio). Só lê.
 // Uso: node publicador/conta.mjs [--porta 9333]
-import { args, porta as qualPorta, conectar, esperar, usernameTikTok } from './comum.mjs';
+// Sem como saber se o TikTok está logado (a sonda não respondeu e a página não foi para o login), a saída é
+// `{ ok: false, erro }` — nunca um "logada: false" de palpite (29/11/2026). Quem lê fica com a última leitura boa.
+import { args, porta as qualPorta, conectar, esperar, sessaoDoTikTok } from './comum.mjs';
 
 const { flags } = args();
 const { browser, ctx } = await conectar(qualPorta(flags)).catch((e) => { console.log(JSON.stringify({ ok: false, erro: e.message })); process.exit(1); });
-const out = { ok: true };
+let out = { ok: true };
 const p = await ctx.newPage();
 try {
-  await p.goto('https://www.tiktok.com/tiktokstudio?lang=en', { waitUntil: 'domcontentloaded' }).catch(() => {});
+  // A tela de postar, a mesma do post: sem ninguém logado, o TikTok a manda para a página de login.
+  await p.goto('https://www.tiktok.com/tiktokstudio/upload?lang=en', { waitUntil: 'domcontentloaded' }).catch(() => {});
   await esperar(4000);
-  const u = await usernameTikTok(p);
-  out.tiktok = u ? { logada: true, usuario: '@' + u } : { logada: false };
-  await p.goto('https://studio.youtube.com/', { waitUntil: 'domcontentloaded' }).catch(() => {});
-  await esperar(5000);
-  const url = p.url();
-  const logada = /studio\.youtube\.com/.test(url) && !/accounts\.google|signin|ServiceLogin/.test(url);
-  out.youtube = { logada, ...(logada ? { canal: (await p.title().catch(() => '')).replace(/\s*-\s*YouTube Studio.*/i, '') || null } : {}) };
+  const s = await sessaoDoTikTok(p);
+  if (!s.username && !s.deslogada) {
+    out = { ok: false, erro: 'não consegui conferir a conta do TikTok: a página não respondeu' };
+  } else {
+    out.tiktok = s.username ? { logada: true, usuario: '@' + s.username } : { logada: false };
+    await p.goto('https://studio.youtube.com/', { waitUntil: 'domcontentloaded' }).catch(() => {});
+    await esperar(5000);
+    const url = p.url();
+    const logada = /studio\.youtube\.com/.test(url) && !/accounts\.google|signin|ServiceLogin/.test(url);
+    out.youtube = { logada, ...(logada ? { canal: (await p.title().catch(() => '')).replace(/\s*-\s*YouTube Studio.*/i, '') || null } : {}) };
+  }
 } finally {
   await p.close().catch(() => {});
   await browser.close().catch(() => {});
 }
 console.log(JSON.stringify(out, null, 1));
+if (!out.ok) process.exit(1);

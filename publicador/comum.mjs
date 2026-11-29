@@ -63,11 +63,36 @@ export async function conectar(p) {
 
 export const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** A página do TikTok foi mandada para o login: o único sinal de "ninguém logado" que não depende da sonda responder. */
+export const RX_PAGINA_DE_LOGIN = /tiktok\.com\/login\b/i;
+
+/**
+ * QUEM ESTÁ LOGADO NO TIKTOK, E SE DÁ PARA SABER (29/11/2026). Devolve `{ username, deslogada }`:
+ *  - `username`: quem a sonda (`/passport/web/account/info/`) disse que está logado;
+ *  - `deslogada: true`: o TikTok mandou a página para o login — ninguém logado, com certeza;
+ *  - nenhum dos dois: NÃO DEU PARA SABER. Quem chama não pode tratar isso como "não logada".
+ *
+ * Antes era um fetch só, e todo tropeço virava "não logada": a sonda lenta no boot da máquina (com vários Chromes
+ * subindo juntos), o 429, a página de erro em HTML. Em produção, perfis logados saíam "não logados", e a criadora era
+ * mandada permitir de novo o que já estava permitido. Agora são até 3 tentativas, com `esperaMs` entre elas, e a
+ * página de login encerra na hora.
+ */
+export async function sessaoDoTikTok(page, { tentativas = 3, esperaMs = 1500 } = {}) {
+  for (let t = 1; t <= tentativas; t++) {
+    const username = await page.evaluate(async () => {
+      try {
+        const j = await (await fetch('/passport/web/account/info/', { credentials: 'include' })).json();
+        return j?.data?.username || null;
+      } catch { return null; }
+    }).catch(() => null);
+    if (username) return { username, deslogada: false };
+    if (RX_PAGINA_DE_LOGIN.test(page.url())) return { username: null, deslogada: true };
+    if (t < tentativas) await esperar(esperaMs);
+  }
+  return { username: null, deslogada: false };
+}
+
+/** O nome de quem está logado, ou `null` (que NÃO quer dizer "não logada": ver `sessaoDoTikTok`). */
 export async function usernameTikTok(page) {
-  return page.evaluate(async () => {
-    try {
-      const j = await (await fetch('/passport/web/account/info/', { credentials: 'include' })).json();
-      return j?.data?.username || null;
-    } catch { return null; }
-  }).catch(() => null);
+  return (await sessaoDoTikTok(page)).username;
 }
