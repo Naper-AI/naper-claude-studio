@@ -96,3 +96,14 @@ export async function sessaoDoTikTok(page, { tentativas = 3, esperaMs = 1500 } =
 export async function usernameTikTok(page) {
   return (await sessaoDoTikTok(page)).username;
 }
+
+/**
+ * A sessão do TikTok como o `conta.mjs` a conta (29/11/2026). A "não logada" vai com `confirmada: true`: o TikTok mandou
+ * a página para o login, então quem lê pode agir sobre ela (avisar a criadora que precisa permitir de novo). `null` =
+ * não deu para saber, e a saída do `conta.mjs` vira `{ ok: false }`. Pura.
+ */
+export function leituraDoTikTok(sessao) {
+  if (sessao?.username) return { logada: true, usuario: '@' + sessao.username };
+  if (sessao?.deslogada === true) return { logada: false, confirmada: true };
+  return null;
+}
