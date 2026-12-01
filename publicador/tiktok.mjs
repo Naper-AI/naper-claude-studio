@@ -9,6 +9,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { args, porta as qualPorta, conectar, esperar, sessaoDoTikTok } from './comum.mjs';
 import { agendarPorCampos, dataIso, ehDataIso, ehHora, valoresDosCampos } from './agenda-campos.mjs';
+import { capaSemTravar } from './capa.mjs';
 
 const { flags, resto } = args();
 const r = { etapas: [] };
@@ -207,12 +208,10 @@ try {
   let capa = c.capa; let capaGerada = false;
   if (!capa) { capa = gerarCapa(); capaGerada = !!capa; if (!capa) log('sem capa: ffmpeg indisponível, ficou a capa padrão do TikTok'); }
   if (capa) {
-    await page.getByText(T.editCover).first().click(); await esperar(3500);
-    const cap = page.locator('[role=dialog]').last();
-    const [fc] = await Promise.all([page.waitForEvent('filechooser', { timeout: 15000 }), cap.getByText(T.uploadCover).first().click()]);
-    await fc.setFiles(capa); await esperar(4500);
-    await cap.getByRole('button', { name: T.save }).click(); await esperar(2500);
-    r.capa = path.basename(capa) + (capaGerada ? ' (quadro do meio do vídeo)' : '');
+    // Nunca trava o post (01/12/2026, post 155): sem capa, fica a padrão do TikTok (`capa.mjs`).
+    const rc = await capaSemTravar(page, capa, T);
+    if (rc.ok) r.capa = path.basename(capa) + (capaGerada ? ' (quadro do meio do vídeo)' : '');
+    else { r.capaPadrao = rc.motivo; log(`capa padrão do TikTok: ${rc.motivo}` + (rc.fechou ? '' : ' (o diálogo da capa não fechou)')); }
   }
   log('etapa: capa');
 
