@@ -10,8 +10,10 @@ import { spawnSync } from 'node:child_process';
 import { args, porta as qualPorta, conectar, esperar, sessaoDoTikTok } from './comum.mjs';
 import { agendarPorCampos, dataIso, ehDataIso, ehHora, valoresDosCampos } from './agenda-campos.mjs';
 import { capaSemTravar } from './capa.mjs';
+import { PAROU_CHECAGEM_DEMOROU, desfechoDaChecagem, duracaoDaEspera, fimDoPrazo } from './checagem.mjs';
 
 const { flags, resto } = args();
+const prazo = fimDoPrazo(); // o fim da rodada, quando o operário da Naper o manda (NAPER_FIM_EM); sozinho, sem prazo
 const r = { etapas: [] };
 const log = (m) => { r.etapas.push(m); process.stderr.write('· ' + m + '\n'); };
 const fim = (code, extra = {}) => { Object.assign(r, extra); console.log(JSON.stringify(r, null, 1)); process.exit(code); };
@@ -291,8 +293,8 @@ try {
   if (c.seco) await parar(0, { ok: true, seco: true, resultado: 'modo seco: tudo montado; parei antes de clicar em "' + r.botao + '". O rascunho foi fechado sem postar.' });
 
   // 7) Esperar a checagem do TikTok terminar (nunca postar antes) e confirmar.
-  const esperarChecagem = async (min) => {
-    const limite = Date.now() + min * 60000; let st = '';
+  const esperarChecagem = async (ms) => {
+    const limite = Date.now() + ms; let st = '';
     const cancel = page.locator('[role=dialog]').last().getByRole('button', { name: T.cancel });
     if (await cancel.isVisible().catch(() => false)) { await cancel.click(); await esperar(1000); }
     while (Date.now() < limite) {
@@ -305,8 +307,12 @@ try {
     return st.slice(0, 200) || '(sem painel de checagem)';
   };
   let concluido = false;
+  let clicou = false; // o clique final em Publicar/Agendar saiu (depois dele, o post pode ter ido)
   for (let tentativa = 1; tentativa <= 3 && !concluido; tentativa++) {
-    r.checagem = await esperarChecagem(14);
+    // Com prazo (a máquina da Naper), a espera é cortada a tempo de descartar e responder (`checagem.mjs`).
+    const ms = duracaoDaEspera({ agora: Date.now(), fim: prazo });
+    if (ms <= 0) break;
+    r.checagem = await esperarChecagem(ms);
     log('etapa: checagem do TikTok terminou');
     // O TikTok limita as checagens de conteúdo por dia ("You've reached your check limit for today"): sem a checagem, não posta.
     if (r.checagem.startsWith('LIMITE')) {
@@ -316,6 +322,7 @@ try {
     if (T.checking.test(r.checagem)) continue;
     const __tetoAgendados = { v: false };
     page.on('response', async (r) => { try { if (/\/project\/post\/v1\//.test(r.url()) && (await r.json())?.status_code === 3013021) __tetoAgendados.v = true; } catch {} });
+    clicou = true;
     await botao.click();
     for (let i = 0; i < 20; i++) {
       await esperar(1500);
@@ -329,7 +336,15 @@ try {
       if (/Continue to post|Continuar/i.test(dtxt)) { log('o TikTok perguntou "Continue to post?": o clique não valeu; esperando a checagem'); break; }
     }
   }
-  if (!concluido) await parar(7, { ok: false, parou: 'não consegui confirmar: a checagem não terminou ou o TikTok não levou à lista de posts. Confira em https://www.tiktok.com/tiktokstudio/content antes de tentar de novo (não duplique o post).', foto: await foto('nao-confirmado.png') });
+  const desfecho = desfechoDaChecagem({ concluido, clicou });
+  // A checagem nunca terminou e o clique final não saiu: nada foi postado. Descarta o rascunho (não fica aberto na aba).
+  if (desfecho === 'demorou') {
+    log('a checagem do TikTok não terminou a tempo: descartando o rascunho');
+    const f = await foto('checagem-demorou.png');
+    await descartar(page); await esperar(1500);
+    await parar(10, { ok: false, parou: PAROU_CHECAGEM_DEMOROU, foto: f });
+  }
+  if (desfecho === 'nao-confirmado') await parar(7, { ok: false, parou: 'não consegui confirmar: o TikTok não levou à lista de posts depois do clique. Confira em https://www.tiktok.com/tiktokstudio/content antes de tentar de novo (não duplique o post).', foto: await foto('nao-confirmado.png') });
   log('etapa: tela de posts');
 
   // 8) Só vale como postado quando aparece na lista.
