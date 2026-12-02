@@ -51,12 +51,20 @@ export async function estaRodando(p) {
   } catch { return false; }
 }
 
-export async function conectar(p) {
-  if (!(await estaRodando(p))) {
+/**
+ * `isLocal` (02/12/2026, jobs 148 e 156): o Chrome é desta máquina (127.0.0.1), então o Playwright entrega ao Chrome o
+ * CAMINHO do vídeo e o Chrome o lê do disco. Sem isso, o Playwright copia o vídeo para dentro do Chrome e recusa acima de
+ * 50 MB ("Cannot transfer files larger than 50Mb to a browser not co-located with the server").
+ */
+export const OPCOES_DO_CDP = { timeout: 30000, isLocal: true };
+
+/** `deps` só nos testes (o Chromium e a sonda da porta de mentira). */
+export async function conectar(p, deps = {}) {
+  if (!(await (deps.estaRodando || estaRodando)(p))) {
     throw new Error(`O Chrome do Naper Studio não está aberto na porta ${p}. Rode antes: node publicador/chrome.mjs`);
   }
-  const { chromium } = await import('playwright-core');
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${p}`, { timeout: 30000 });
+  const { chromium } = deps.chromium ? { chromium: deps.chromium } : await import('playwright-core');
+  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${p}`, OPCOES_DO_CDP);
   const ctx = browser.contexts()[0] || (await browser.newContext());
   return { browser, ctx };
 }

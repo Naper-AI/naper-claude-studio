@@ -1,0 +1,38 @@
+// A CHECAGEM DO TIKTOK COM PRAZO (02/12/2026).
+//
+// O kit espera a checagem do TikTok ("Content check lite") terminar antes de postar: até 3 esperas de 14 min. Medido nos
+// posts de 29/11 a 02/12: ela leva de segundos a 23 min. Na máquina da Naper, o operário mata o kit quando estoura o prazo
+// da rodada; nos jobs 150 e 197 isso aconteceu NO MEIO da 2ª espera — nada tinha sido clicado, mas o rascunho ficou aberto
+// e o job, "pode ter saído". Com o prazo (NAPER_FIM_EM, posto pelo operário), a espera é cortada a tempo de descartar o
+// rascunho e responder "nada foi postado". Sem o prazo (o kit rodando sozinho no computador), as esperas são as de sempre.
+//   node --test publicador/teste/checagem.test.mjs
+
+export const MINUTOS_POR_ESPERA = 14;
+/** Folga antes do fim do prazo: descartar o rascunho, fechar a aba e responder. */
+export const MARGEM_DO_PRAZO_MS = 60_000;
+
+/** A frase da parada. O começo é fixo: o operário e a rotina que avisa no Discord a reconhecem por ele. */
+export const PAROU_CHECAGEM_DEMOROU = 'a checagem do TikTok não terminou a tempo: o rascunho foi descartado e nada foi postado. Tente de novo mais tarde.';
+
+/** O fim do prazo da rodada (hora em ms), de `NAPER_FIM_EM`; sem ele, ou com valor estranho, `null` (sem prazo). */
+export function fimDoPrazo(env = process.env) {
+  const v = Number(env?.NAPER_FIM_EM);
+  return Number.isFinite(v) && v > 0 ? v : null;
+}
+
+/** Quanto a próxima espera da checagem pode durar (ms): 14 min, cortados pelo prazo menos a margem. `<= 0` = sem tempo. */
+export function duracaoDaEspera({ agora, fim, minutos = MINUTOS_POR_ESPERA, margemMs = MARGEM_DO_PRAZO_MS }) {
+  const cheia = minutos * 60_000;
+  return fim == null ? cheia : Math.min(cheia, fim - margemMs - agora);
+}
+
+/**
+ * Como acabou a etapa da checagem:
+ *  - `ok`: clicou e o TikTok levou à lista de posts;
+ *  - `demorou`: a checagem nunca terminou e o clique final NÃO saiu — nada foi postado (falha certa);
+ *  - `nao-confirmado`: clicou e o TikTok não levou à lista — pode ter saído (conferir antes de repetir).
+ */
+export function desfechoDaChecagem({ concluido, clicou }) {
+  if (concluido) return 'ok';
+  return clicou ? 'nao-confirmado' : 'demorou';
+}

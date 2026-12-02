@@ -1,0 +1,50 @@
+// A checagem do TikTok com prazo, e o vídeo grande (02/12/2026). Sem Chrome nem rede.
+//   node --test publicador/teste/checagem.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { MARGEM_DO_PRAZO_MS, PAROU_CHECAGEM_DEMOROU, desfechoDaChecagem, duracaoDaEspera, fimDoPrazo } from '../checagem.mjs';
+import { OPCOES_DO_CDP, conectar } from '../comum.mjs';
+
+const MIN = 60_000;
+
+test('sem prazo (o kit rodando sozinho): cada espera da checagem dura os 14 min de sempre', () => {
+  assert.equal(duracaoDaEspera({ agora: 0, fim: null }), 14 * MIN);
+});
+
+test('com prazo: a espera é cortada para sobrar a margem de descartar e responder antes do fim', () => {
+  // Jobs 150 e 197 (01–02/12): a 2ª espera de 14 min começava aos ~15 min e o operário matava o kit aos 25.
+  const fim = 25 * MIN;
+  assert.equal(duracaoDaEspera({ agora: 2 * MIN, fim }), 14 * MIN);
+  assert.equal(duracaoDaEspera({ agora: 16 * MIN, fim }), fim - MARGEM_DO_PRAZO_MS - 16 * MIN);
+  assert.ok(duracaoDaEspera({ agora: fim - MARGEM_DO_PRAZO_MS, fim }) <= 0, 'sem tempo: nenhuma espera nova');
+});
+
+test('o prazo vem do operário por NAPER_FIM_EM (hora em ms); valor ausente ou estranho = sem prazo', () => {
+  assert.equal(fimDoPrazo({ NAPER_FIM_EM: '1764700000000' }), 1764700000000);
+  assert.equal(fimDoPrazo({}), null);
+  assert.equal(fimDoPrazo({ NAPER_FIM_EM: 'amanhã' }), null);
+  assert.equal(fimDoPrazo({ NAPER_FIM_EM: '0' }), null);
+});
+
+test('a checagem que nunca terminou, sem o clique final: falha CERTA (nada foi postado), nunca "conferir antes de repetir"', () => {
+  assert.equal(desfechoDaChecagem({ concluido: true, clicou: true }), 'ok');
+  assert.equal(desfechoDaChecagem({ concluido: false, clicou: false }), 'demorou');
+  // Clicou e o TikTok não levou à lista: aí sim pode ter saído.
+  assert.equal(desfechoDaChecagem({ concluido: false, clicou: true }), 'nao-confirmado');
+  // O operário filtra pelo começo da frase (a rotina que avisa no Discord também) e pelo "nada foi postado".
+  assert.match(PAROU_CHECAGEM_DEMOROU, /^a checagem do TikTok não terminou a tempo\b/);
+  assert.match(PAROU_CHECAGEM_DEMOROU, /nada foi postado/);
+});
+
+test('vídeo acima de 50 MB: o kit diz ao Playwright que o Chrome está na mesma máquina (isLocal)', async () => {
+  // Jobs 148 e 156 (01/12): "Cannot transfer files larger than 50Mb to a browser not co-located with the server".
+  // Com isLocal o Chrome lê o arquivo do disco; sem ele o Playwright copia o vídeo para dentro do Chrome e recusa acima de 50 MB.
+  assert.equal(OPCOES_DO_CDP.isLocal, true);
+  let pedido = null;
+  const chromium = { connectOverCDP: async (url, opcoes) => { pedido = { url, opcoes }; return { contexts: () => ['ctx'] }; } };
+  const r = await conectar(9333, { chromium, estaRodando: async () => true });
+  assert.equal(r.ctx, 'ctx');
+  assert.equal(pedido.url, 'http://127.0.0.1:9333');
+  assert.deepEqual(pedido.opcoes, OPCOES_DO_CDP);
+});
