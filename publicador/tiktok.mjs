@@ -152,16 +152,30 @@ try {
   await esperar(4000);
   const dlg = page.locator('[role=dialog]').last();
   const busca = dlg.locator('input[type=text], input:not([type])').first();
-  await busca.fill(c.produtoId); await busca.press('Enter').catch(() => {}); await esperar(3500);
+  await busca.fill(c.produtoId); await busca.press('Enter').catch(() => {});
+  // ESPERA A LINHA, NÃO O RELÓGIO (26/11/2026, refeito sobre a main em 03/12): era `esperar(3500)` fixo, e a busca do
+  // Studio que demorasse mais saía como "produto indisponível", com o vídeo já enviado. Agora até 15 s pela linha, e um
+  // respiro para as colunas (status, estoque) desenharem.
   const linha = dlg.locator('tr, [class*=row]').filter({ hasText: c.produtoId }).first();
+  if (await linha.waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false)) await esperar(800);
   const textoLinha = (await linha.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
   r.produtoNoSeletor = textoLinha || 'NÃO ENCONTRADO';
-  const estoque = Number((textoLinha.match(/R\$ [\d.,]+\s+(\d[\d.]*)\s/) || [])[1]?.replace(/\./g, '') || 0);
-  if (!textoLinha || !/Active|Ativo/i.test(textoLinha) || !(estoque > 0)) {
+  // TRÊS CAUSAS, TRÊS MOTIVOS: "não achei", "inativo" e "sem estoque" saíam com a MESMA frase, e em 26/11 foram 9 das 24
+  // falhas de 48 h com o produto em estoque nos nossos retratos. Os três começam por "produto indisponível:" (o servidor
+  // classifica por esse começo) e não citam a linha: o texto dela fica em `produtoNoSeletor`, e o motivo vai ao Discord.
+  // E o estoque NÃO LIDO não barra mais: o número vem de um regex preso ao formato da linha (`R$ <preço> <estoque>`);
+  // lido e zero = sem estoque; não lido = segue, porque a linha diz "Active", o sinal de disponibilidade do TikTok.
+  const pararPeloProduto = async (causa) => {
     await dlg.getByRole('button', { name: T.cancel }).click().catch(() => {}); await esperar(1000);
     await descartar(page);
-    await parar(5, { ok: false, parou: 'produto indisponível (não encontrado, inativo ou sem estoque): nada foi postado' });
-  }
+    await parar(5, { ok: false, parou: `produto indisponível: ${causa}: nada foi postado` });
+  };
+  if (!textoLinha) await pararPeloProduto('não achei o produto na busca do Studio (a linha dele não veio em 15 s)');
+  // Sem letra antes: o `/Active|Ativo/i` de antes casava com "Inactive" e "Inativo" (e o inativo passava por ativo).
+  if (!/(?<![a-z])(active|ativo)/i.test(textoLinha)) await pararPeloProduto('o produto não está ativo no Studio');
+  const lido = (textoLinha.match(/R\$ [\d.,]+\s+(\d[\d.]*)\s/) || [])[1];
+  if (lido !== undefined && Number(lido.replace(/\./g, '')) === 0) await pararPeloProduto('o produto está sem estoque no Studio');
+  if (lido === undefined) log('estoque não lido na linha do produto; sigo porque ela diz Active');
   const marca = linha.locator('input[type=radio], input[type=checkbox], [role=radio], [role=checkbox], label').first();
   if (await marca.count()) await marca.click({ force: true }); else await linha.click();
   await esperar(700);
