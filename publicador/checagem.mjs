@@ -27,6 +27,16 @@ export function duracaoDaEspera({ agora, fim, minutos = MINUTOS_POR_ESPERA, marg
 }
 
 /**
+ * SEM A CHECAGEM (04/12/2026): a creator pode autorizar publicar sem esperar a checagem do TikTok — a do limite diário batido
+ * ("You've reached your check limit for today"). O padrão é o de sempre, esperar: só `semChecagem: true` (booleano) no post.json pula.
+ */
+export function esperaAChecagem(post) {
+  return post?.semChecagem !== true;
+}
+/** O que fica em `checagem` quando ela foi pulada. Não pode parecer checagem em andamento nem limite diário para o operário e o servidor. */
+export const CHECAGEM_PULADA = 'sem checagem: a creator autorizou publicar sem esperar a checagem do TikTok';
+
+/**
  * Como acabou a etapa da checagem:
  *  - `ok`: clicou e o TikTok levou à lista de posts;
  *  - `demorou`: a checagem nunca terminou e o clique final NÃO saiu — nada foi postado (falha certa);

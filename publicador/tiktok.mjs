@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { args, porta as qualPorta, conectar, esperar, sessaoDoTikTok } from './comum.mjs';
 import { agendarPorCampos, dataIso, ehDataIso, ehHora, valoresDosCampos } from './agenda-campos.mjs';
 import { capaSemTravar } from './capa.mjs';
-import { PAROU_CHECAGEM_DEMOROU, desfechoDaChecagem, duracaoDaEspera, fimDoPrazo } from './checagem.mjs';
+import { CHECAGEM_PULADA, PAROU_CHECAGEM_DEMOROU, desfechoDaChecagem, duracaoDaEspera, esperaAChecagem, fimDoPrazo } from './checagem.mjs';
 
 const { flags, resto } = args();
 const prazo = fimDoPrazo(); // o fim da rodada, quando o operário da Naper o manda (NAPER_FIM_EM); sozinho, sem prazo
@@ -51,6 +51,8 @@ const T = {
   showMore: rx('Show more', 'Mostrar mais'), disclose: /Disclose post content|Divulgar conte[uú]do/i, branded: /Branded content|Conte[uú]do de marca/i,
   checking: /Checking in progress|Verificação em andamento|Verificando/i, checkLite: /Content check lite|Verifica[cç][aã]o de conte[uú]do/i,
   limiteChecagem: /reached your check limit|limite de verifica/i,
+  // O botão que confirma o "Continue to post?" (só com `semChecagem`).
+  continuar: rx('Post', 'Post now', 'Post anyway', 'Continue', 'Publicar', 'Publicar agora', 'Continuar', 'Postar'),
   quemVe: /Who can see this post|Quem pode ver/i, quando: /When to post|Quando postar/i,
 };
 
@@ -326,7 +328,11 @@ try {
     // Com prazo (a máquina da Naper), a espera é cortada a tempo de descartar e responder (`checagem.mjs`).
     const ms = duracaoDaEspera({ agora: Date.now(), fim: prazo });
     if (ms <= 0) break;
-    r.checagem = await esperarChecagem(ms);
+    // SEM A CHECAGEM (04/12/2026): só com `semChecagem: true` no post.json — a creator autorizou publicar sem esperar a checagem (a do limite
+    // diário batido). Sem a opção, nada muda: nunca posta antes da checagem.
+    const semChecagem = !esperaAChecagem(c);
+    if (semChecagem) { await fecharAvisos(page); r.checagem = CHECAGEM_PULADA; log('sem checagem: a creator autorizou publicar sem esperar a checagem do TikTok'); }
+    else r.checagem = await esperarChecagem(ms);
     log('etapa: checagem do TikTok terminou');
     // O TikTok limita as checagens de conteúdo por dia ("You've reached your check limit for today"): sem a checagem, não posta.
     if (r.checagem.startsWith('LIMITE')) {
@@ -347,8 +353,18 @@ try {
       }
       if (/tiktokstudio\/content/.test(page.url())) { concluido = true; break; }
       const dtxt = await page.locator('[role=dialog]').last().innerText().catch(() => '');
-      if (/Continue to post|Continuar/i.test(dtxt)) { log('o TikTok perguntou "Continue to post?": o clique não valeu; esperando a checagem'); break; }
+      if (/Continue to post|Continuar/i.test(dtxt)) {
+        // Sem a checagem, a pergunta é confirmada (ela autorizou); com ela, o clique não valeu e o kit volta a esperar a checagem.
+        if (semChecagem) {
+          log('o TikTok perguntou "Continue to post?": confirmando (a creator autorizou sem a checagem)');
+          await page.locator('[role=dialog]').last().getByRole('button', { name: T.continuar }).last().click().catch(() => {});
+          continue;
+        }
+        log('o TikTok perguntou "Continue to post?": o clique não valeu; esperando a checagem'); break;
+      }
     }
+    // Sem a checagem, um clique só: sem a lista de posts, o desfecho é "não confirmado" (conferir antes), nunca um segundo clique.
+    if (semChecagem && !concluido) break;
   }
   const desfecho = desfechoDaChecagem({ concluido, clicou });
   // A checagem nunca terminou e o clique final não saiu: nada foi postado. Descarta o rascunho (não fica aberto na aba).

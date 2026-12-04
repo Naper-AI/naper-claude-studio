@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { MARGEM_DO_PRAZO_MS, PAROU_CHECAGEM_DEMOROU, desfechoDaChecagem, duracaoDaEspera, fimDoPrazo } from '../checagem.mjs';
+import { CHECAGEM_PULADA, MARGEM_DO_PRAZO_MS, PAROU_CHECAGEM_DEMOROU, desfechoDaChecagem, duracaoDaEspera, esperaAChecagem, fimDoPrazo } from '../checagem.mjs';
 import { OPCOES_DO_CDP, conectar } from '../comum.mjs';
 
 const MIN = 60_000;
@@ -47,4 +47,17 @@ test('vídeo acima de 50 MB: o kit diz ao Playwright que o Chrome está na mesma
   assert.equal(r.ctx, 'ctx');
   assert.equal(pedido.url, 'http://127.0.0.1:9333');
   assert.deepEqual(pedido.opcoes, OPCOES_DO_CDP);
+});
+
+// SEM A CHECAGEM (04/12/2026, T-45): a creator autoriza publicar sem esperar a checagem do TikTok (a do limite diário batido).
+// O padrão é o de sempre — esperar: só o `semChecagem: true` (booleano) do post.json pula a espera; texto, número ou ausente, não.
+test('o padrão é esperar a checagem: só semChecagem === true no post.json pula a espera', () => {
+  assert.equal(esperaAChecagem({}), true);
+  assert.equal(esperaAChecagem({ semChecagem: false }), true);
+  assert.equal(esperaAChecagem({ semChecagem: 'true' }), true);
+  assert.equal(esperaAChecagem({ semChecagem: 1 }), true);
+  assert.equal(esperaAChecagem(null), true);
+  assert.equal(esperaAChecagem({ semChecagem: true }), false);
+  // O texto da etapa pulada não pode parecer "checagem em andamento" nem "limite diário" para o operário e o servidor.
+  assert.doesNotMatch(CHECAGEM_PULADA, /Checking in progress|Verificação em andamento|Verificando|check limit|limite di[aá]rio|try again tomorrow/i);
 });
