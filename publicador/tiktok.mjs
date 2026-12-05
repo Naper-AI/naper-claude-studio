@@ -446,7 +446,8 @@ try {
   const exigencias = exigenciasDaLinha({ agendar, alvo, hoje: { mes: emBrasilia.getUTCMonth() + 1, dia: emBrasilia.getUTCDate() } });
   const conferirNaLista = async (onde, maxRolagens = 25) => {
     if (r.naLista) return true;
-    const rol = await page.evaluate(procurarRolando, { trecho, ...exigencias, maxRolagens, pausaMs: 1200 }).catch(() => null);
+    // A legenda inteira vai junto: é o que o `soAColuna` tira do texto antes de contar data e ano (legenda com "verão 2026" ou "até 10 de dez" não decide nada).
+    const rol = await page.evaluate(procurarRolando, { trecho, legenda: c.legenda, ...exigencias, maxRolagens, pausaMs: 1200 }).catch(() => null);
     r.rolagens = (r.rolagens || 0) + ((rol && rol.rolagens) || 0);
     if (rol && rol.achou) { r.naLista = true; r.linhaNaLista = rol.linha; r.conferido = `${onde}, ${r.rolagens} rolagens`; }
     const comoFoi = !rol ? 'não deu para procurar'

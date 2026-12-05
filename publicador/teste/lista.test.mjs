@@ -230,17 +230,98 @@ test('em "postar agora", vale a linha de HOJE — a do mês passado, não', asyn
   assert.equal((await procurarRolando({ trecho: TRECHO, ...hoje, pausaMs: 0, amb: velho })).achou, false);
 });
 
-test('as exigências em si: dia e mês nos dois idiomas, hora em 12 e 24 horas, e o fuso só no agendamento', () => {
+test('as exigências em si: a data E a hora juntas (nos dois idiomas), o fuso só no agendamento', () => {
   assert.deepEqual(diaEMes({ mes: 12, dia: 5 }), ['Dec 5', 'Dec 05', '5 de dez', '05 de dez']);
   assert.deepEqual(horaDaLista('18', '00'), ['6:00 PM', '18:00']);
   assert.deepEqual(horaDaLista('00', '30'), ['12:30 AM', '00:30']);
   assert.deepEqual(horaDaLista('12', '05'), ['12:05 PM', '12:05']);
   assert.deepEqual(diaEMes({ mes: 13, dia: 5 }), []);
   assert.deepEqual(horaDaLista('24', '00'), []);
-  assert.deepEqual(EXIGENCIAS.exigir[2], ['(GMT']);
+  // A data, a hora e o FUSO vão juntos: a duração da capa não passa por horário, e a hora de 24 h não casa com o começo da de 12 h.
+  assert.ok(EXIGENCIAS.exigir[0].includes('Dec 5 6:00 PM (GMT'), JSON.stringify(EXIGENCIAS.exigir[0]));
+  assert.ok(EXIGENCIAS.exigir[0].includes('5 de dez 18:00 (GMT'), JSON.stringify(EXIGENCIAS.exigir[0]));
+  assert.equal(EXIGENCIAS.exigir[0].length, 8);
+  assert.deepEqual(EXIGENCIAS.exigir[1], ['(GMT']);
   assert.deepEqual(exigenciasDaLinha({ agendar: false, hoje: { mes: 1, dia: 9 } }).exigir, [['Jan 9', 'Jan 09', '9 de jan', '09 de jan']]);
   // Sem data nenhuma (não deve acontecer): volta a valer só o trecho, como antes.
   assert.deepEqual(exigenciasDaLinha({ agendar: true }), { exigir: [], proibir: [] });
+  assert.deepEqual(exigenciasDaLinha({ agendar: true, alvo: { mes: 13, dia: 5, hh: '10', mm: '00' } }), { exigir: [], proibir: [] });
+});
+
+// Os casos 9, 10 e 11 da segunda rodada da c3: falsos negativos conservadores (o post virava "a conferir" em vez de ser achado).
+test('🔑 c3/9: a legenda em vários `span` não enche as vagas das candidatas (uma por texto)', async () => {
+  const itens = CINQUENTA([DE_HOJE, AGENDADO_DO_ALVO]);
+  let carregados = 10;
+  const linhas = () => itens.slice(0, carregados).map(([legenda, info]) => noDaLinha(legenda, info));
+  const janela = {
+    document: {
+      body: { get innerText() { return linhas().map((n) => n.innerText).join('\n'); } },
+      documentElement: { get scrollHeight() { return carregados * 120; } },
+      querySelectorAll: () => {
+        const l = linhas();
+        // Cada linha vem com 6 embrulhos que repetem SÓ a legenda (os `span` do React) — todos menores que a linha.
+        return l.flatMap((n) => [
+          ...Array.from({ length: 6 }, () => ({ tagName: 'SPAN', textContent: n.textContent.slice(5, 60), innerText: n.innerText.split('\n')[1] })),
+          n,
+        ]);
+      },
+    },
+    scrollTo() { carregados = Math.min(itens.length, carregados + 10); },
+  };
+  const r = await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...EXIGENCIAS, pausaMs: 0, amb: janela });
+  assert.equal(r.achou, true);
+  assert.match(r.linha, /Dec 5, 6:00 PM/);
+});
+
+test('🔑 c3/10 e 11: legenda com ano ("verão 2026") ou com data ("até 10 de dez") não derruba a linha', async () => {
+  for (const legenda of ['Baby doll com renda bicolor do verão 2026 em promoção', 'Baby doll com renda bicolor, só até 10 de dez, corre!']) {
+    const janela = listaQueCarregaAosPoucos([[legenda, AGENDADO_DO_ALVO]]);
+    const r = await procurarRolando({ trecho: legenda.slice(0, 40), legenda, ...EXIGENCIAS, pausaMs: 0, amb: janela });
+    assert.equal(r.achou, true, legenda);
+    assert.equal(estadoNaLista(r.linha), 'agendado');
+  }
+});
+
+test('🔑 c3/c: a duração da capa ("10:00") não passa por horário do post', async () => {
+  const ag10 = exigenciasDaLinha({ agendar: true, alvo: { mes: 12, dia: 5, hh: '10', mm: '00' } });
+  // A capa dura 10:00 e o post está agendado para as 21:00 do dia pedido: a data existe, a hora não — não pode achar.
+  const janela = listaQueCarregaAosPoucos([[DE_HOJE, 'Dec 5, 9:00 PM (GMT-3) Sao Paulo 0 views']]);
+  janela.document.querySelectorAll = () => [{ tagName: 'DIV', textContent: `10:00${DE_HOJE}Dec 5, 9:00 PM (GMT-3) Sao Paulo`, innerText: `10:00\n${DE_HOJE}\nDec 5, 9:00 PM (GMT-3) Sao Paulo` }];
+  assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag10, pausaMs: 0, amb: janela })).achou, false);
+});
+
+test('🔴 c3/12: alvo às 10:00 (AM) e só existe o MESMO post às 22:00 (10:00 PM) → NÃO pode achar', async () => {
+  // O furo: a forma de 24 h ("10 00") casava, por palavra inteira, com o começo da de 12 h ("10 00 pm"). Valia para 10:xx, 11:xx e 12:xx —
+  // e era um falso POSITIVO: o post das 22:00 confirmava o das 10:00, e o das 10:00 se perdia em silêncio.
+  const ag10 = exigenciasDaLinha({ agendar: true, alvo: { mes: 12, dia: 7, hh: '10', mm: '00' } });
+  const das22 = listaQueCarregaAosPoucos([[DE_HOJE, 'Dec 7, 10:00 PM (GMT-3) Sao Paulo 0 views']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag10, pausaMs: 0, amb: das22 })).achou, false);
+  // E o das 10:00 (AM), esse sim, é achado.
+  const das10 = listaQueCarregaAosPoucos([[DE_HOJE, 'Dec 7, 10:00 AM (GMT-3) Sao Paulo 0 views']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag10, pausaMs: 0, amb: das10 })).achou, true);
+  // A lista em 24 h (português) também: o alvo das 10:00 não casa com as 22:00.
+  const pt22 = listaQueCarregaAosPoucos([[DE_HOJE, '7 de dez., 22:00 (GMT-3) São Paulo 0 visualizações']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag10, pausaMs: 0, amb: pt22 })).achou, false);
+  const pt10 = listaQueCarregaAosPoucos([[DE_HOJE, '7 de dez., 10:00 (GMT-3) São Paulo 0 visualizações']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag10, pausaMs: 0, amb: pt10 })).achou, true);
+});
+
+test('🔴 c3/12b: alvo 11:30 AM e só existe às 11:30 PM → não acha; e o meio-dia não casa com "12:00 AM"', async () => {
+  const ag1130 = exigenciasDaLinha({ agendar: true, alvo: { mes: 12, dia: 7, hh: '11', mm: '30' } });
+  const pm = listaQueCarregaAosPoucos([[DE_HOJE, 'Dec 7, 11:30 PM (GMT-3) Sao Paulo 0 views']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag1130, pausaMs: 0, amb: pm })).achou, false);
+  const ag12 = exigenciasDaLinha({ agendar: true, alvo: { mes: 12, dia: 7, hh: '12', mm: '00' } });
+  const meiaNoite = listaQueCarregaAosPoucos([[DE_HOJE, 'Dec 7, 12:00 AM (GMT-3) Sao Paulo 0 views']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag12, pausaMs: 0, amb: meiaNoite })).achou, false);
+  const meioDia = listaQueCarregaAosPoucos([[DE_HOJE, 'Dec 7, 12:00 PM (GMT-3) Sao Paulo 0 views']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag12, pausaMs: 0, amb: meioDia })).achou, true);
+});
+
+test('o estado da linha publicada sai sem a palavra "views" (a lista põe o número e o cabeçalho diz a coluna)', () => {
+  assert.equal(estadoNaLista('Dec 4, 2:00 PM 81'), 'publicado');
+  assert.equal(estadoNaLista('4 de dez., 14:00 81'), 'publicado');
+  assert.equal(estadoNaLista('Dec 5, 8:00 AM (GMT-3) Sao Paulo 0'), 'agendado');
+  assert.equal(estadoNaLista('Processing'), null);
 });
 
 test('o post que NÃO está na lista: rola até o fim e diz que chegou ao fim (nunca "achou" por desistência)', async () => {
