@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { CHECAGEM_PULADA, MARGEM_DO_PRAZO_MS, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, esperaAChecagem, fimDoPrazo, sondarChaves } from '../checagem.mjs';
+import { CHECAGEM_PULADA, MARGEM_DO_PRAZO_MS, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, botaoQueConfirma, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, esperaAChecagem, fimDoPrazo, sondarChaves } from '../checagem.mjs';
 import { OPCOES_DO_CDP, conectar } from '../comum.mjs';
 
 const MIN = 60_000;
@@ -129,4 +129,17 @@ test('a sonda sobrevive à serialização do page.evaluate (só usa o próprio a
   // O Playwright manda o `toString()` da função ao navegador: refazê-la do texto, sem o escopo do módulo, é o que pega um nome solto.
   const refeita = new Function(`return (${sondarChaves.toString()})`)();
   assert.equal(refeita(domFalso())[0].achou, true);
+});
+
+// 🔴 05/12/2026: os primeiros posts reais do kit #17 mostraram o diálogo "Cancel | Post now" também num AGENDAMENTO — e "Post now" pode publicar na hora,
+// ignorando o horário. Agendando, só um botão que AGENDA confirma; com só "Post now", nenhum (o kit volta a esperar a checagem e clica em Agendar).
+test('o botão que confirma: agendando, nunca o "Post now"; postando agora, sim', () => {
+  assert.equal(botaoQueConfirma({ agendar: true, rotulos: ['Cancel', 'Post now'] }), null);
+  assert.equal(botaoQueConfirma({ agendar: true, rotulos: ['Cancel', ' Schedule '] }), 'Schedule');
+  assert.equal(botaoQueConfirma({ agendar: true, rotulos: ['Cancelar', 'Agendar'] }), 'Agendar');
+  assert.equal(botaoQueConfirma({ agendar: false, rotulos: ['Cancel', 'Post now'] }), 'Post now');
+  assert.equal(botaoQueConfirma({ agendar: false, rotulos: ['Cancel', 'Schedule'] }), null);
+  assert.equal(botaoQueConfirma({ agendar: true, rotulos: [] }), null);
+  // Sem botão certo, a decisão é voltar a esperar (o caminho de hoje).
+  assert.equal(decisaoNoDialogo({ semChecagem: true, temBotao: false, jaConfirmou: false }), 'voltar-a-esperar');
 });

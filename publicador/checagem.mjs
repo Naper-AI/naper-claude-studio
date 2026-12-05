@@ -41,6 +41,17 @@ export const CHECAGEM_PULADA = 'sem checagem: a creator autorizou publicar sem e
  * de sempre (espera a checagem e clica de novo) — o primeiro clique não valeu, então o pior caso é o comportamento de hoje, nunca o "não confirmado" em todo
  * post. Depois de confirmar uma vez, nunca um segundo clique (o post pode ter ido): o desfecho fica para a lista de posts.
  */
+/**
+ * O rótulo do botão do "Continue to post?" que confirma SEM mudar o que foi pedido (05/12/2026). Os primeiros posts reais mostraram o diálogo com
+ * "Cancel | Post now" — num AGENDAMENTO, "Post now" pode publicar na hora e ignorar o horário. Então: agendando, só um botão que AGENDA confirma; postando
+ * agora, o de publicar. Sem o certo, `null` — e o kit volta a esperar a checagem e clica no botão de sempre (Agendar/Publicar). Pura.
+ */
+export function botaoQueConfirma({ agendar, rotulos }) {
+  const limpos = (rotulos || []).map((s) => String(s).replace(/\s+/g, ' ').trim());
+  const certo = agendar ? /^(schedule|schedule anyway|continue to schedule|agendar|agendar mesmo assim)$/i : /^(post|post now|post anyway|continue|publicar|publicar agora|continuar|postar)$/i;
+  return limpos.find((r) => certo.test(r)) ?? null;
+}
+
 export function decisaoNoDialogo({ semChecagem, temBotao, jaConfirmou }) {
   if (!semChecagem) return 'esperar-checagem';
   if (jaConfirmou) return 'nao-clicar-de-novo';

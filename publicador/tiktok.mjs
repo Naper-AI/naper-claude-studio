@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { args, porta as qualPorta, conectar, esperar, sessaoDoTikTok } from './comum.mjs';
 import { agendarPorCampos, dataIso, ehDataIso, ehHora, valoresDosCampos } from './agenda-campos.mjs';
 import { capaSemTravar } from './capa.mjs';
-import { CHECAGEM_PULADA, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, esperaAChecagem, fimDoPrazo, sondarChaves } from './checagem.mjs';
+import { CHECAGEM_PULADA, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, botaoQueConfirma, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, esperaAChecagem, fimDoPrazo, sondarChaves } from './checagem.mjs';
 
 const { flags, resto } = args();
 const prazo = fimDoPrazo(); // o fim da rodada, quando o operário da Naper o manda (NAPER_FIM_EM); sozinho, sem prazo
@@ -365,12 +365,15 @@ try {
       if (/Continue to post|Continuar/i.test(dtxt)) {
         const dialogo = page.locator('[role=dialog]').last();
         if (semEsperar && rotulosDoDialogo.length === 0) rotulosDoDialogo = await dialogo.getByRole('button').allInnerTexts().catch(() => []);
-        const confirmar = dialogo.getByRole('button', { name: T.continuar }).last();
-        const decisao = decisaoNoDialogo({ semChecagem: semEsperar, temBotao: await confirmar.isVisible().catch(() => false), jaConfirmou });
+        // 🔴 05/12/2026: o diálogo dos primeiros posts era "Cancel | Post now" — num AGENDAMENTO, "Post now" pode publicar na hora. Agendando, só um botão
+        // que AGENDA confirma (`botaoQueConfirma`); sem ele, o kit volta a esperar a checagem e clica em Agendar, como sempre.
+        const rotulo = botaoQueConfirma({ agendar, rotulos: rotulosDoDialogo.length > 0 ? rotulosDoDialogo : await dialogo.getByRole('button').allInnerTexts().catch(() => []) });
+        const confirmar = rotulo ? dialogo.getByRole('button', { name: rotulo, exact: true }).last() : null;
+        const decisao = decisaoNoDialogo({ semChecagem: semEsperar, temBotao: confirmar ? await confirmar.isVisible().catch(() => false) : false, jaConfirmou });
         if (decisao === 'confirmar') {
           log('o TikTok perguntou "Continue to post?": confirmando (a creator autorizou sem a checagem)');
           jaConfirmou = true;
-          await confirmar.click().catch(() => {});
+          await confirmar?.click().catch(() => {});
           continue;
         }
         if (decisao === 'nao-clicar-de-novo') continue; // o desfecho fica para a lista de posts (ou "não confirmado")
