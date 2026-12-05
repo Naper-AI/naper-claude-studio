@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { CHECAGEM_PULADA, MARGEM_DO_PRAZO_MS, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, esperaAChecagem, fimDoPrazo, sondarChaves } from '../checagem.mjs';
+import { CHECAGEM_PULADA, MARGEM_DO_PRAZO_MS, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, chaveLigada, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, erroDaChecagem, esperaAChecagem, fimDoPrazo, marcarChaveDaChecagem, passoDaChave, sondarChaves, textoDaChave } from '../checagem.mjs';
 import { OPCOES_DO_CDP, conectar } from '../comum.mjs';
 
 const MIN = 60_000;
@@ -129,4 +129,101 @@ test('a sonda sobrevive à serialização do page.evaluate (só usa o próprio a
   // O Playwright manda o `toString()` da função ao navegador: refazê-la do texto, sem o escopo do módulo, é o que pega um nome solto.
   const refeita = new Function(`return (${sondarChaves.toString()})`)();
   assert.equal(refeita(domFalso())[0].achou, true);
+});
+
+/*
+ * DESMARCAR E REPETIR (05/12/2026): a chave da checagem fica como a creator escolheu; desligada se a checagem deu erro antes do clique. A chave errada
+ * (a do "Disclose post content", que o kit LIGA para o conteúdo de marca) nunca pode ser a clicada.
+ */
+test('a chave fica ligada só para quem quer a checagem e não viu erro antes do clique', () => {
+  assert.equal(chaveLigada({ esperaChecagem: true, erro: null }), true);
+  assert.equal(chaveLigada({ esperaChecagem: false, erro: null }), false, 'semChecagem: desligada');
+  assert.equal(chaveLigada({ esperaChecagem: true, erro: 'limite' }), false, 'quem ligou, com o limite diário: desligada na mesma rodada');
+  assert.equal(chaveLigada({ esperaChecagem: true, erro: 'falhou' }), false);
+});
+
+test('o erro da checagem antes do clique: o limite diário na página, ou "Something went wrong" no painel; o resultado da checagem não é erro', () => {
+  assert.equal(erroDaChecagem({ corpo: "You've reached your check limit for today. Try again tomorrow.", painel: '' }), 'limite');
+  assert.equal(erroDaChecagem({ corpo: '', painel: 'Content check lite Something went wrong Retry' }), 'falhou');
+  assert.equal(erroDaChecagem({ corpo: 'Content check lite No issues found.', painel: 'Content check lite No issues found.' }), null);
+  assert.equal(erroDaChecagem({ corpo: '', painel: 'Content check lite Checking in progress' }), null);
+});
+
+test('o passo da chave: clicar só quando o estado lido é o contrário do pedido; estado ilegível ou sem chave = não mexer', () => {
+  assert.equal(passoDaChave({ achou: true, estado: 'true', ligada: false }), 'clicar');
+  assert.equal(passoDaChave({ achou: true, estado: 'false', ligada: true }), 'clicar');
+  assert.equal(passoDaChave({ achou: true, estado: 'false', ligada: false }), 'ja-esta');
+  assert.equal(passoDaChave({ achou: true, estado: '?', ligada: false }), 'nao-achou');
+  assert.equal(passoDaChave({ achou: true, estado: 'mixed', ligada: false }), 'nao-achou');
+  assert.equal(passoDaChave({ achou: false, motivo: 'ambígua', ligada: false }), 'nao-achou');
+});
+
+test('o texto da chave: curto, com o erro que a desligou e os rótulos de um diálogo que apareceu', () => {
+  assert.equal(textoDaChave({ ligada: false, passo: 'mudou' }), ' · chave: desligada');
+  assert.equal(textoDaChave({ ligada: true, passo: 'ja-esta' }), ' · chave: já ligada');
+  assert.equal(textoDaChave({ ligada: false, passo: 'mudou', erro: 'limite' }), ' · chave: desligada (erro da checagem: limite diário)');
+  assert.equal(textoDaChave({ ligada: false, passo: 'nao-achou', motivo: 'ambígua' }), ' · chave: não achada (ambígua)');
+  assert.equal(textoDaChave({ ligada: false, passo: 'nao-mudou', rotulos: ['Cancel', ' Turn  off ', 'Cancel'] }), ' · chave: não mudou (diálogo: Cancel | Turn off)');
+  // O começo da `checagem` não muda: o operário e o servidor o reconhecem.
+  assert.ok(`${CHECAGEM_PULADA}${textoDaChave({ ligada: false, passo: 'mudou' })}`.startsWith('sem checagem:'));
+  assert.doesNotMatch(textoDaChave({ ligada: false, passo: 'mudou', erro: 'limite' }), /check limit|Try again tomorrow|Checking in progress/i);
+});
+
+/** Um DOM falso que entende os três seletores da `marcarChaveDaChecagem` e marca/desmarca atributos, como o navegador. */
+function domDaChave({ checagem, divulgar, juntas = false, duasNaChecagem = false }) {
+  const no = (texto, filhos = [], attrs = {}) => {
+    const n = { textContent: texto, childElementCount: filhos.length, parentElement: null, filhos, attrs };
+    n.getAttribute = (k) => (k in n.attrs ? n.attrs[k] : null);
+    n.setAttribute = (k, v) => { n.attrs[k] = String(v); };
+    n.removeAttribute = (k) => { delete n.attrs[k]; };
+    for (const f of filhos) f.parentElement = n;
+    n.querySelectorAll = (sel) => buscar(n, sel);
+    return n;
+  };
+  const ehChave = (x) => x.attrs.role === 'switch' || x.attrs.type === 'checkbox';
+  const buscar = (raiz, sel) => {
+    const fora = []; const andar = (x) => { for (const f of x.filhos) { fora.push(f); andar(f); } }; andar(raiz);
+    if (sel === 'body *') return fora;
+    if (sel === '[data-naper-chave]') return fora.filter((x) => 'data-naper-chave' in x.attrs);
+    if (sel === '[role=switch], input[type=checkbox]') return fora.filter(ehChave);
+    throw new Error(`seletor não previsto no DOM falso: ${sel}`);
+  };
+  const chaveChecagem = no('', [], { role: 'switch', 'aria-checked': checagem });
+  const chaveDivulgar = no('', [], { role: 'switch', 'aria-checked': divulgar });
+  const textoChecagem = no('Content check lite');
+  const textoDivulgar = no('Disclose post content');
+  // `juntas`: o texto da checagem SEM chave própria por perto, e a primeira caixa com chave é a comum, a do "Disclose" — nunca clicar nela.
+  const areaChecagem = juntas ? no('Content check lite', [textoChecagem]) : no('Content check lite', [no('Content check lite', [textoChecagem]), chaveChecagem, ...(duasNaChecagem ? [no('', [], { role: 'switch', 'aria-checked': 'false' })] : [])]);
+  const areaDivulgar = no('Disclose post content', [no('Disclose post content', [textoDivulgar]), chaveDivulgar]);
+  const comum = no('Content check lite Disclose post content', [areaChecagem, areaDivulgar]);
+  const corpo = no('', [comum]);
+  return { doc: { querySelectorAll: (sel) => buscar(corpo, sel) }, chaveChecagem, chaveDivulgar };
+}
+
+test('a chave da checagem roda de verdade (num DOM falso): marca a chave certa e lê o estado', () => {
+  const { doc, chaveChecagem, chaveDivulgar } = domDaChave({ checagem: 'true', divulgar: 'true' });
+  assert.deepEqual(marcarChaveDaChecagem(doc), { achou: true, estado: 'true' });
+  assert.equal(chaveChecagem.attrs['data-naper-chave'], 'checagem');
+  assert.equal('data-naper-chave' in chaveDivulgar.attrs, false, 'a chave do Disclose nunca é marcada');
+});
+
+test('a chave da checagem nunca é a do "Disclose": sem chave própria por perto, ou com duas, é "ambígua" e nada é marcado', () => {
+  for (const caso of [{ juntas: true }, { duasNaChecagem: true }]) {
+    const { doc, chaveDivulgar } = domDaChave({ checagem: 'true', divulgar: 'true', ...caso });
+    assert.deepEqual(marcarChaveDaChecagem(doc), { achou: false, motivo: 'ambígua' }, JSON.stringify(caso));
+    assert.equal('data-naper-chave' in chaveDivulgar.attrs, false);
+  }
+});
+
+test('a chave da checagem: a marca velha sai antes de marcar de novo; sem o texto, "sem texto"', () => {
+  const { doc, chaveDivulgar } = domDaChave({ checagem: 'false', divulgar: 'true' });
+  chaveDivulgar.attrs['data-naper-chave'] = 'checagem'; // sobra de uma leitura anterior
+  assert.deepEqual(marcarChaveDaChecagem(doc), { achou: true, estado: 'false' });
+  assert.equal('data-naper-chave' in chaveDivulgar.attrs, false);
+  assert.deepEqual(marcarChaveDaChecagem({ querySelectorAll: () => [] }), { achou: false, motivo: 'sem texto' });
+});
+
+test('a chave da checagem sobrevive à serialização do page.evaluate (nenhum nome de fora)', () => {
+  const refeita = new Function(`return (${marcarChaveDaChecagem.toString()})`)();
+  assert.equal(refeita(domDaChave({ checagem: 'true', divulgar: 'false' }).doc).achou, true);
 });

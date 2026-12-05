@@ -10,7 +10,7 @@ Quando a criadora pedir para postar/agendar um vídeo no TikTok Shop com produto
 npm install                                   # uma vez (só playwright-core; usa o Chrome instalado)
 node publicador/chrome.mjs [--login tiktok|youtube|instagram] [--porta 9333]
 node publicador/conta.mjs                     # quais contas estão logadas nesse Chrome
-node publicador/tiktok.mjs post.json          # monta, espera a checagem, confirma, confere na lista
+node publicador/tiktok.mjs post.json          # monta, ajusta a chave da checagem, confirma, confere na lista
 node publicador/youtube.mjs post.json         # BETA
 ```
 Primeira vez: `chrome.mjs --login tiktok`, a criadora entra na conta nessa janela (QR code no app do TikTok). A sessão fica salva no perfil do Naper Studio. Saída sempre em JSON (código 0 = concluído).
@@ -30,10 +30,11 @@ Primeira vez: `chrome.mjs --login tiktok`, a criadora entra na conta nessa janel
 ## Regras
 1. Sempre passe `contaEsperada`. Se a conta logada não bate, o script para sem postar; não troque de conta sem a criadora pedir.
 2. Produto precisa estar Active e com estoque; senão o script para sem postar (avise a criadora e proponha outro produto).
-3. O script NUNCA espera a checagem do TikTok terminar (regra final do Santiago, 05/12/2026): clica em Publicar/Agendar, confirma o "Continue to post?" e a checagem segue do lado do TikTok. A checagem é opcional e a creator a liga nas configurações; a máquina da Naper manda `semChecagem: true` para quem NÃO ligou (por ora, só o texto da `checagem` muda; desmarcar a caixa entra quando o seletor for visto).
+3. O script NUNCA espera a checagem do TikTok terminar (regra final do Santiago, 05/12/2026): clica em Publicar/Agendar, confirma o "Continue to post?" e a checagem segue do lado do TikTok. A checagem é opcional e a creator a liga nas configurações; a máquina da Naper manda `semChecagem: true` para quem NÃO ligou.
+   - **A chave da checagem** (desmarcar e repetir, 05/12/2026): fica como a creator escolheu, desligada com `semChecagem` e ligada sem ele. Quem ligou, mas viu a checagem dar erro antes do clique (o limite diário, ou "Something went wrong" no painel), vai com a chave desligada na mesma rodada. O script só mexe na chave se ela for a única na caixa do "Content check lite" e longe do "Disclose post content"; senão, não toca nela, e o post segue como estava. Um diálogo ao mexer na chave nunca é confirmado: Cancel, e os rótulos vão na `checagem` (`chave: …`).
    - **A trava:** se o diálogo não tiver o botão que o script conhece, ele VOLTA a esperar a checagem (até 3 × 14 min, ou `NAPER_FIM_EM`; o primeiro clique não valeu, não duplica) e grava na `checagem` os rótulos dos botões vistos. Depois de confirmar uma vez, nunca um segundo clique. Se a checagem não terminar nessa espera, o rascunho é descartado e a saída diz "a checagem do TikTok não terminou a tempo… nada foi postado".
    - **A sonda (só leitura):** a `checagem` termina com o estado e o rótulo das chaves da checagem, do "Disclose post content" e do "Content disclosure and ads settings" (`chaves: …`).
    - **O "Post now" do "Continue to post?" respeita o agendamento** (conferido em 05/12/2026 na lista do Studio): num agendamento, o diálogo também mostra "Cancel | Post now", e o post confirmado por ele fica agendado no horário pedido; não sai na hora.
-4. Só considere postado quando `ok: true` e `naLista: true` (o post apareceu na lista de https://www.tiktok.com/tiktokstudio/content). Se der erro ou `parou`, confira essa lista antes de repetir, para não duplicar.
+4. Só considere postado quando `ok: true` e `naLista: true` (o post apareceu na lista de https://www.tiktok.com/tiktokstudio/content). Se der erro ou `parou`, confira essa lista antes de repetir, para não duplicar. O `resultado` começa por "agendado" ou "postado" pelo estado REAL lido na linha do post (`estadoNaLista`): agendado = data futura com o fuso "(GMT-3)"; publicado = sem o fuso, com as views. Sem ler, fica a intenção, e o `resultado` diz que o estado não foi lido.
 5. Antes do primeiro post real numa conta, rode uma vez com `seco: true` e confira você mesmo a `foto` da saída (conta, produto, legenda, capa, horário). Estando certo, siga sem perguntar de novo: a autorização dela já vale para o lote.
 6. Autorização de anúncios não existe na web: liga-se no app, no post, depois que sair.
