@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { args, porta as qualPorta, conectar, esperar, sessaoDoTikTok } from './comum.mjs';
 import { agendarPorCampos, dataIso, ehDataIso, ehHora, valoresDosCampos } from './agenda-campos.mjs';
 import { capaSemTravar } from './capa.mjs';
-import { CHECAGEM_PULADA, PAROU_CHECAGEM_DEMOROU, desfechoDaChecagem, duracaoDaEspera, esperaAChecagem, fimDoPrazo } from './checagem.mjs';
+import { CHECAGEM_PULADA, PAROU_CHECAGEM_DEMOROU, comRotulosDoDialogo, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, esperaAChecagem, fimDoPrazo } from './checagem.mjs';
 
 const { flags, resto } = args();
 const prazo = fimDoPrazo(); // o fim da rodada, quando o operário da Naper o manda (NAPER_FIM_EM); sozinho, sem prazo
@@ -324,13 +324,15 @@ try {
   };
   let concluido = false;
   let clicou = false; // o clique final em Publicar/Agendar saiu (depois dele, o post pode ter ido)
+  // SEM A CHECAGEM (04/12/2026): só com `semChecagem: true` no post.json. Sem a opção, nada muda: nunca posta antes da checagem. Se o "Continue to post?"
+  // não tiver o botão que o kit conhece, ela VOLTA a esperar a checagem (`decisaoNoDialogo`) até o fim deste post.
+  let semChecagem = !esperaAChecagem(c);
+  let jaConfirmou = false;
+  let rotulosDoDialogo = [];
   for (let tentativa = 1; tentativa <= 3 && !concluido; tentativa++) {
     // Com prazo (a máquina da Naper), a espera é cortada a tempo de descartar e responder (`checagem.mjs`).
     const ms = duracaoDaEspera({ agora: Date.now(), fim: prazo });
     if (ms <= 0) break;
-    // SEM A CHECAGEM (04/12/2026): só com `semChecagem: true` no post.json — a creator autorizou publicar sem esperar a checagem (a do limite
-    // diário batido). Sem a opção, nada muda: nunca posta antes da checagem.
-    const semChecagem = !esperaAChecagem(c);
     if (semChecagem) { await fecharAvisos(page); r.checagem = CHECAGEM_PULADA; log('sem checagem: a creator autorizou publicar sem esperar a checagem do TikTok'); }
     else r.checagem = await esperarChecagem(ms);
     log('etapa: checagem do TikTok terminou');
@@ -354,18 +356,30 @@ try {
       if (/tiktokstudio\/content/.test(page.url())) { concluido = true; break; }
       const dtxt = await page.locator('[role=dialog]').last().innerText().catch(() => '');
       if (/Continue to post|Continuar/i.test(dtxt)) {
-        // Sem a checagem, a pergunta é confirmada (ela autorizou); com ela, o clique não valeu e o kit volta a esperar a checagem.
-        if (semChecagem) {
+        const dialogo = page.locator('[role=dialog]').last();
+        if (semChecagem && rotulosDoDialogo.length === 0) rotulosDoDialogo = await dialogo.getByRole('button').allInnerTexts().catch(() => []);
+        const confirmar = dialogo.getByRole('button', { name: T.continuar }).last();
+        const decisao = decisaoNoDialogo({ semChecagem, temBotao: await confirmar.isVisible().catch(() => false), jaConfirmou });
+        if (decisao === 'confirmar') {
           log('o TikTok perguntou "Continue to post?": confirmando (a creator autorizou sem a checagem)');
-          await page.locator('[role=dialog]').last().getByRole('button', { name: T.continuar }).last().click().catch(() => {});
+          jaConfirmou = true;
+          await confirmar.click().catch(() => {});
           continue;
+        }
+        if (decisao === 'nao-clicar-de-novo') continue; // o desfecho fica para a lista de posts (ou "não confirmado")
+        if (decisao === 'voltar-a-esperar') {
+          // O primeiro clique não valeu (o TikTok perguntou): voltar ao caminho de sempre não duplica o post.
+          log('o TikTok perguntou "Continue to post?" sem o botão que eu conheço: voltando a esperar a checagem');
+          semChecagem = false;
+          break;
         }
         log('o TikTok perguntou "Continue to post?": o clique não valeu; esperando a checagem'); break;
       }
     }
-    // Sem a checagem, um clique só: sem a lista de posts, o desfecho é "não confirmado" (conferir antes), nunca um segundo clique.
+    // Sem a checagem (e sem ter voltado a esperá-la), um clique só: sem a lista de posts, o desfecho é "não confirmado" (conferir antes), nunca um segundo.
     if (semChecagem && !concluido) break;
   }
+  r.checagem = comRotulosDoDialogo(r.checagem, rotulosDoDialogo);
   const desfecho = desfechoDaChecagem({ concluido, clicou });
   // A checagem nunca terminou e o clique final não saiu: nada foi postado. Descarta o rascunho (não fica aberto na aba).
   if (desfecho === 'demorou') {
