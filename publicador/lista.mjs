@@ -189,10 +189,15 @@ export function exigenciasDaLinha({ agendar, alvo, hoje }) {
   if (agendar && alvo) {
     const datas = diaEMes(alvo);
     const horas = horaDaLista(alvo.hh, alvo.mm);
-    // 🪤 A data e a hora JUNTAS, na ordem em que a coluna as escreve ("Dec 5, 6:00 PM", "5 de dez., 18:00"): soltas, a hora de 24 h casava com a
-    // DURAÇÃO da capa ("10:00") — a revisão da c3, item (c).
+    /*
+     * 🪤 A data, a hora E O FUSO, na ordem em que a coluna os escreve ("Dec 5, 6:00 PM (GMT-3) Sao Paulo", "5 de dez., 18:00 (GMT-3)"):
+     *  · data e hora soltas: a hora de 24 h casava com a DURAÇÃO da capa ("10:00") — a revisão da c3, item (c);
+     *  · sem o fuso ancorando o fim da hora, a forma de 24 h casava por palavra inteira com o COMEÇO da de 12 h: um alvo às 10:00 era
+     *    confirmado pelo post das 22:00 ("dec 7 10 00" dentro de "dec 7 10 00 pm"). Valia para 10:xx, 11:xx e 12:xx — o caso 12 dela, e um
+     *    falso positivo, que é o lado que perde post. Com o fuso no fim, "dec 7 10 00 gmt" não casa com "dec 7 10 00 pm gmt".
+     */
     const juntas = [];
-    for (const dia of datas) for (const hora of horas) juntas.push(`${dia} ${hora}`);
+    for (const dia of datas) for (const hora of horas) juntas.push(`${dia} ${hora} (GMT`);
     return { exigir: juntas.length > 0 ? [juntas, ['(GMT']] : [], proibir: [] };
   }
   if (!agendar && hoje) return { exigir: [diaEMes(hoje)], proibir: [] };

@@ -237,9 +237,9 @@ test('as exigências em si: a data E a hora juntas (nos dois idiomas), o fuso s�
   assert.deepEqual(horaDaLista('12', '05'), ['12:05 PM', '12:05']);
   assert.deepEqual(diaEMes({ mes: 13, dia: 5 }), []);
   assert.deepEqual(horaDaLista('24', '00'), []);
-  // A data e a hora vão JUNTAS (a duração da capa não pode passar por horário), e o fuso é o 2º grupo.
-  assert.ok(EXIGENCIAS.exigir[0].includes('Dec 5 6:00 PM'), JSON.stringify(EXIGENCIAS.exigir[0]));
-  assert.ok(EXIGENCIAS.exigir[0].includes('5 de dez 18:00'), JSON.stringify(EXIGENCIAS.exigir[0]));
+  // A data, a hora e o FUSO vão juntos: a duração da capa não passa por horário, e a hora de 24 h não casa com o começo da de 12 h.
+  assert.ok(EXIGENCIAS.exigir[0].includes('Dec 5 6:00 PM (GMT'), JSON.stringify(EXIGENCIAS.exigir[0]));
+  assert.ok(EXIGENCIAS.exigir[0].includes('5 de dez 18:00 (GMT'), JSON.stringify(EXIGENCIAS.exigir[0]));
   assert.equal(EXIGENCIAS.exigir[0].length, 8);
   assert.deepEqual(EXIGENCIAS.exigir[1], ['(GMT']);
   assert.deepEqual(exigenciasDaLinha({ agendar: false, hoje: { mes: 1, dia: 9 } }).exigir, [['Jan 9', 'Jan 09', '9 de jan', '09 de jan']]);
@@ -288,6 +288,33 @@ test('🔑 c3/c: a duração da capa ("10:00") não passa por horário do post',
   const janela = listaQueCarregaAosPoucos([[DE_HOJE, 'Dec 5, 9:00 PM (GMT-3) Sao Paulo 0 views']]);
   janela.document.querySelectorAll = () => [{ tagName: 'DIV', textContent: `10:00${DE_HOJE}Dec 5, 9:00 PM (GMT-3) Sao Paulo`, innerText: `10:00\n${DE_HOJE}\nDec 5, 9:00 PM (GMT-3) Sao Paulo` }];
   assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag10, pausaMs: 0, amb: janela })).achou, false);
+});
+
+test('🔴 c3/12: alvo às 10:00 (AM) e só existe o MESMO post às 22:00 (10:00 PM) → NÃO pode achar', async () => {
+  // O furo: a forma de 24 h ("10 00") casava, por palavra inteira, com o começo da de 12 h ("10 00 pm"). Valia para 10:xx, 11:xx e 12:xx —
+  // e era um falso POSITIVO: o post das 22:00 confirmava o das 10:00, e o das 10:00 se perdia em silêncio.
+  const ag10 = exigenciasDaLinha({ agendar: true, alvo: { mes: 12, dia: 7, hh: '10', mm: '00' } });
+  const das22 = listaQueCarregaAosPoucos([[DE_HOJE, 'Dec 7, 10:00 PM (GMT-3) Sao Paulo 0 views']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag10, pausaMs: 0, amb: das22 })).achou, false);
+  // E o das 10:00 (AM), esse sim, é achado.
+  const das10 = listaQueCarregaAosPoucos([[DE_HOJE, 'Dec 7, 10:00 AM (GMT-3) Sao Paulo 0 views']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag10, pausaMs: 0, amb: das10 })).achou, true);
+  // A lista em 24 h (português) também: o alvo das 10:00 não casa com as 22:00.
+  const pt22 = listaQueCarregaAosPoucos([[DE_HOJE, '7 de dez., 22:00 (GMT-3) São Paulo 0 visualizações']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag10, pausaMs: 0, amb: pt22 })).achou, false);
+  const pt10 = listaQueCarregaAosPoucos([[DE_HOJE, '7 de dez., 10:00 (GMT-3) São Paulo 0 visualizações']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag10, pausaMs: 0, amb: pt10 })).achou, true);
+});
+
+test('🔴 c3/12b: alvo 11:30 AM e só existe às 11:30 PM → não acha; e o meio-dia não casa com "12:00 AM"', async () => {
+  const ag1130 = exigenciasDaLinha({ agendar: true, alvo: { mes: 12, dia: 7, hh: '11', mm: '30' } });
+  const pm = listaQueCarregaAosPoucos([[DE_HOJE, 'Dec 7, 11:30 PM (GMT-3) Sao Paulo 0 views']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag1130, pausaMs: 0, amb: pm })).achou, false);
+  const ag12 = exigenciasDaLinha({ agendar: true, alvo: { mes: 12, dia: 7, hh: '12', mm: '00' } });
+  const meiaNoite = listaQueCarregaAosPoucos([[DE_HOJE, 'Dec 7, 12:00 AM (GMT-3) Sao Paulo 0 views']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag12, pausaMs: 0, amb: meiaNoite })).achou, false);
+  const meioDia = listaQueCarregaAosPoucos([[DE_HOJE, 'Dec 7, 12:00 PM (GMT-3) Sao Paulo 0 views']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag12, pausaMs: 0, amb: meioDia })).achou, true);
 });
 
 test('o estado da linha publicada sai sem a palavra "views" (a lista põe o número e o cabeçalho diz a coluna)', () => {
