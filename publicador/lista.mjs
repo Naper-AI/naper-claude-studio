@@ -183,6 +183,24 @@ export async function procurarRolando(p) {
 }
 
 /**
+ * A MEDIDA DA LISTA que fica no resultado do post (05/12/2026, o job 406 e a revisão da c3). Pura.
+ *
+ * `datas: 0` com rolagens é a lista que não carregou (o 406); `candidatas` > 0 sem achar é a régua da linha recusando o que viu.
+ * 🪤 Duas armadilhas, as duas medidas em campo:
+ *   · a página da BUSCA é filtrada, então o `datas` dela é pequeno por natureza — ela não pode sobrescrever a medida da lista;
+ *   · entre as leituras da lista vale o MAIOR: a pergunta é "a lista chegou a renderizar alguma vez?", e uma rodada azarada não apaga
+ *     o que outra viu.
+ */
+export function medidaDaLista(antes, achada, daBusca) {
+  const atual = { candidatas: (antes && antes.candidatas) || 0, datas: (antes && antes.datas) || 0 };
+  if (daBusca || !achada) return atual;
+  return {
+    candidatas: Math.max(atual.candidatas, achada.candidatas || 0),
+    datas: Math.max(atual.datas, achada.datas || 0),
+  };
+}
+
+/**
  * O QUE A LINHA DO POST TEM DE TER PARA CONTAR (05/12/2026, revisão do kit #21). Pura.
  *
  * 🔴 Sem isto, a rolagem é PERIGOSA: um post VELHO com os mesmos 40 caracteres de legenda, lá embaixo na lista, seria achado — e, num

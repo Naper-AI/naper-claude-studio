@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { diaEMes, estadoNaLista, exigenciasDaLinha, horaDaLista, lerLinhaDoPost, procurarRolando, resultadoDaLista } from '../lista.mjs';
+import { diaEMes, estadoNaLista, exigenciasDaLinha, horaDaLista, lerLinhaDoPost, medidaDaLista, procurarRolando, resultadoDaLista } from '../lista.mjs';
 
 // As linhas como a 7b as leu na lista do Studio do p22, em 05/12/2026 (sem a legenda).
 const AGENDADO = 'Dec 5, 8:00 AM (GMT-3) Sao Paulo 0 views';
@@ -356,6 +356,18 @@ test('🔑 c3/406: a lista que não renderizou nada devolve `datas: 0` (é o que
   assert.equal(ok.achou, true);
   assert.equal(ok.candidatas, 1);
   assert.ok(ok.datas >= 50, `datas=${ok.datas}`);
+});
+
+test('🔑 a medida que fica no resultado é a da LISTA: a página filtrada da busca não apaga o `datas: 0` do 406', () => {
+  // Sem isto (a revisão da c3), a última chamada era a da BUSCA e o sinal "a lista não trouxe linha nenhuma" sumia.
+  const daLista = medidaDaLista({}, { candidatas: 0, datas: 0 }, false);
+  assert.deepEqual(daLista, { candidatas: 0, datas: 0 });
+  assert.deepEqual(medidaDaLista(daLista, { candidatas: 1, datas: 3 }, true), { candidatas: 0, datas: 0 });
+  // Entre leituras da LISTA vale o maior: a pergunta é se ela chegou a renderizar alguma vez.
+  assert.deepEqual(medidaDaLista(daLista, { candidatas: 2, datas: 50 }, false), { candidatas: 2, datas: 50 });
+  assert.deepEqual(medidaDaLista({ candidatas: 2, datas: 50 }, { candidatas: 0, datas: 0 }, false), { candidatas: 2, datas: 50 });
+  // Sem resposta do navegador, o que já havia fica.
+  assert.deepEqual(medidaDaLista({ candidatas: 1, datas: 9 }, null, false), { candidatas: 1, datas: 9 });
 });
 
 test('o estado da linha publicada sai sem a palavra "views" (a lista põe o número e o cabeçalho diz a coluna)', () => {
