@@ -443,7 +443,7 @@ try {
    * não achou: segue para a busca e, no fim, o servidor espera a conferência da T-135 — nunca dá `ok`.
    */
   const emBrasilia = new Date(Date.now() - 3 * 3_600_000);
-  const exigencias = exigenciasDaLinha({ agendar, alvo, hoje: { mes: emBrasilia.getUTCMonth() + 1, dia: emBrasilia.getUTCDate() } });
+  const exigencias = exigenciasDaLinha({ agendar, alvo, hoje: { mes: emBrasilia.getUTCMonth() + 1, dia: emBrasilia.getUTCDate(), ano: emBrasilia.getUTCFullYear() } });
   const conferirNaLista = async (onde, maxRolagens = 25) => {
     if (r.naLista) return true;
     // A legenda inteira vai junto: é o que o `soAColuna` tira do texto antes de contar data e ano (legenda com "verão 2026" ou "até 10 de dez" não decide nada).
