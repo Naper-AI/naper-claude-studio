@@ -41,9 +41,16 @@ export function lerLinhaDoPost(trecho, doc) {
  * Com ~50 agendados, a lista do Studio **carrega aos poucos** e mostra primeiro os mais DISTANTES: o post de hoje só aparece depois de rolar (4 rolagens na
  * lista real). A leitura do texto da página sem rolar não o achava, e a busca do Studio demora a indexar post novo — os dois caminhos falhavam juntos.
  *
- * Rola a janela e as caixas que rolam por dentro; para quando acha o trecho, quando a lista não cresce em duas rodadas (o fim) ou no teto de rolagens.
- * Devolve `{ achou, rolagens, fim, motivo? }` e **nunca lança** — não achar é resposta, não erro: quem chama segue para a busca, como antes. Sem nenhum nome
- * de fora (🪤 do #16: o Playwright manda só o texto da função). `amb` é a janela falsa do teste; no navegador, a `window`.
+ * Rola a janela e as caixas que rolam por dentro; para quando acha a LINHA do post, quando a lista não cresce em duas rodadas (o fim) ou no teto de rolagens.
+ * Devolve `{ achou, linha, candidatas, rolagens, fim, motivo? }` e **nunca lança** — não achar é resposta, não erro: quem chama segue para a busca, como antes.
+ * Sem nenhum nome de fora (🪤 do #16: o Playwright manda só o texto da função). `amb` é a janela falsa do teste; no navegador, a `window`.
+ *
+ * 🔴 **A régua da linha** (a revisão da c3 no Chrome real, 05/12/2026): na dúvida, NÃO dá `ok` — falso negativo custa uma espera; falso positivo é post
+ * perdido em silêncio. Três cuidados que vieram de falhas medidas:
+ *   · o texto que decide é o `innerText`, não o `textContent`: o Studio põe cada célula num `div` e o `textContent` as COLA ("…carrinhoDec 5"), o que
+ *     escondia a data da linha e deixava um CONTÊINER de várias linhas passar por linha (casos 7 e 8 dela);
+ *   · a comparação é por PALAVRA INTEIRA: "dec 1" não casa com "dec 15", nem "1 00 pm" com "11 00 pm" (casos 4 e 5);
+ *   · a candidata com duas datas é contêiner, e a com ano explícito é de outro ano (caso 6) — nenhuma das duas conta.
  */
 export async function procurarRolando(p) {
   const janela = (p && p.amb) || (typeof window === 'undefined' ? null : window);
@@ -59,28 +66,56 @@ export async function procurarRolando(p) {
   // O que a linha do post TEM de ter (cada grupo, pelo menos um) e o que não pode ter: ver `exigenciasDaLinha`.
   const grupos = (Array.isArray(p && p.exigir) ? p.exigir : []).map((g) => (Array.isArray(g) ? g : [g]).map(normal).filter(Boolean)).filter((g) => g.length > 0);
   const proibidos = (Array.isArray(p && p.proibir) ? p.proibir : []).map(normal).filter(Boolean);
-  const sinal = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}\b|\d{1,2} de [a-z]+|\bviews?\b|visualiza|gmt/;
-  const aceita = (linha) => grupos.every((g) => g.some((x) => linha.includes(x))) && !proibidos.some((x) => linha.includes(x));
+  /** Uma data da lista ("Dec 5", "5 de dez"), já normalizada. Com `g`: contar quantas tem na candidata é o que separa uma LINHA de um CONTÊINER. */
+  const RX_DATA = /(?:^| )(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}(?= |$)|(?:^| )\d{1,2} de (?:jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)/g;
+  /** O ano explícito: o Studio só o escreve em post de outro ano, e o nosso está sempre a menos de 10 dias. */
+  const RX_ANO = /(?:^| )20\d\d(?= |$)/;
+  /** Comparação por PALAVRA INTEIRA: "dec 1" não casa com "dec 15", nem "1 00 pm" com "11 00 pm" (a revisão da c3, casos 4 e 5). */
+  const temPalavra = (linha, x) => (' ' + linha + ' ').includes(' ' + x + ' ');
+  const quantas = (linha, rx) => (linha.match(rx) || []).length;
+  const quantasVezes = (linha, x) => (x ? linha.split(x).length - 1 : 0);
+  /** A candidata é UMA LINHA com esta legenda (e não um contêiner de várias)? O trecho uma vez só e uma data só. */
+  const ehLinha = (linha) => quantasVezes(linha, t) === 1 && quantas(linha, RX_DATA) === 1;
+  /**
+   * E é a linha DO POST PEDIDO? Na dúvida, NÃO — falso negativo custa um `aConfirmar`; falso positivo é post perdido em silêncio.
+   * Sem ano explícito (o nosso está a menos de 10 dias) e cada exigência por palavra inteira.
+   */
+  const aceita = (linha) => ehLinha(linha) && !RX_ANO.test(linha)
+    && grupos.every((g) => g.some((x) => temPalavra(linha, x))) && !proibidos.some((x) => temPalavra(linha, x));
   /** Todos os elementos, UMA vez por rodada: a mesma leitura serve para achar as linhas e as caixas que rolam. */
   const todos = () => (d.querySelectorAll ? [...d.querySelectorAll('body *')] : []);
-  /** As linhas MÍNIMAS que contêm o trecho e um sinal de data/views: uma por post (os ancestrais, que contêm outra linha, saem). */
-  const linhasDoTrecho = (nos) => {
-    const achados = [];
+  const PULAR = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, HEAD: 1, TITLE: 1 };
+  /**
+   * As candidatas, das menores para as maiores: quem TEM o trecho. A peneira é pelo `textContent` (barato); o texto que decide é o `innerText`, porque o
+   * Studio põe cada célula num `div` e o `textContent` as COLA ("…carrinhoDec 5"), o que escondia a data da linha e fazia um CONTÊINER passar por linha
+   * (a revisão da c3, casos 7 e 8). `innerText` também ignora o que não está na tela — menos `script`/`style`, que vêm pelo nome da etiqueta.
+   */
+  const candidatas = (nos) => {
+    const comOTrecho = [];
     for (const n of nos) {
-      const cru = limpo(n && n.textContent);
-      const norm = normal(cru);
-      if (norm.includes(t) && sinal.test(norm)) achados.push({ cru, norm });
+      if (!n || PULAR[n.tagName]) continue;
+      const bruto = normal(n.textContent);
+      if (bruto.includes(t)) comOTrecho.push({ n, tam: bruto.length });
     }
-    achados.sort((a, b) => a.norm.length - b.norm.length);
-    const minimas = [];
-    for (const l of achados) if (!minimas.some((m) => l.norm.includes(m.norm))) minimas.push(l);
-    return minimas;
+    comOTrecho.sort((a, b) => a.tam - b.tam);
+    return comOTrecho.slice(0, 20); // as menores bastam: a linha do post está entre elas, e `innerText` custa layout
   };
-  /** A linha que CONTA, ou `null` (nenhuma, ou só as que não servem — um post velho com a mesma legenda, por exemplo). */
+  /**
+   * A linha que CONTA, ou `null`. `candidatas` conta as LINHAS com esta legenda (não os contêineres): é a medida de quantos posts dela começam igual —
+   * em 30 dias, 4 contas tiveram dois jobs assim (a revisão da 39).
+   */
   const aLinha = (nos) => {
-    const linhas = linhasDoTrecho(nos);
-    for (const l of linhas) if (aceita(l.norm)) return { ...l, candidatas: linhas.length };
-    return linhas.length > 0 ? { cru: null, norm: null, candidatas: linhas.length } : null;
+    const cs = candidatas(nos);
+    let escolhida = null;
+    let linhas = 0;
+    for (const c of cs) {
+      const cru = limpo(c.n.innerText !== undefined && c.n.innerText !== null ? c.n.innerText : c.n.textContent);
+      const norm = normal(cru);
+      if (ehLinha(norm)) linhas += 1;
+      if (!escolhida && aceita(norm)) escolhida = { cru, norm };
+    }
+    if (escolhida) return { ...escolhida, candidatas: linhas };
+    return cs.length > 0 ? { cru: null, norm: null, candidatas: linhas } : null;
   };
   const texto = () => limpo(d.body && (d.body.innerText || d.body.textContent));
   // As caixas que rolam POR DENTRO (a lista do Studio às vezes é uma delas, e aí a janela não rola). Sem `getComputedStyle`: duas medidas que o DOM falso
