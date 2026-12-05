@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { CHECAGEM_PULADA, MARGEM_DO_PRAZO_MS, PAROU_CHECAGEM_DEMOROU, comRotulosDoDialogo, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, esperaAChecagem, fimDoPrazo } from '../checagem.mjs';
+import { CHECAGEM_PULADA, MARGEM_DO_PRAZO_MS, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, esperaAChecagem, fimDoPrazo } from '../checagem.mjs';
 import { OPCOES_DO_CDP, conectar } from '../comum.mjs';
 
 const MIN = 60_000;
@@ -76,4 +76,22 @@ test('os rótulos do diálogo vão no resultado (é por eles que se aprende o bo
   assert.equal(comRotulosDoDialogo('sem checagem: x', []), 'sem checagem: x');
   assert.equal(comRotulosDoDialogo('sem checagem: x', [' Cancel ', 'Post', 'Post', '']), 'sem checagem: x · diálogo: Cancel | Post');
   assert.ok(comRotulosDoDialogo('a', Array.from({ length: 20 }, (_, i) => `botão ${i}`)).length < 200);
+});
+
+// A SONDA DAS CHAVES (05/12/2026, só leitura): o estado das chaves da checagem, do "Disclose post content" e do "Content disclosure and ads settings",
+// gravado no fim da `checagem` (o campo que o operário guarda), curto. É por ela que se aprende o seletor da chave para desmarcar.
+test('a sonda das chaves: curta, com a área, o estado e o rótulo; área não achada aparece como "-"', () => {
+  assert.equal(comSondaDasChaves('x', []), 'x');
+  const s = comSondaDasChaves('x', [
+    { area: 'checagem', achou: true, chaves: [{ estado: 'true', rotulo: 'Content check lite' }] },
+    { area: 'divulgar', achou: true, chaves: [{ estado: 'false', rotulo: '' }] },
+    { area: 'anuncios', achou: false },
+  ]);
+  assert.equal(s, 'x · chaves: checagem=true(Content check lite) divulgar=false anuncios=-');
+  const longa = comSondaDasChaves('x', [{ area: 'checagem', achou: true, chaves: Array.from({ length: 9 }, () => ({ estado: 'true', rotulo: 'r'.repeat(80) })) }]);
+  assert.ok(longa.length < 260);
+});
+
+test('nunca espera: o texto da etapa sem espera não parece checagem em andamento nem limite diário', () => {
+  assert.doesNotMatch(SEM_ESPERAR_A_CHECAGEM, /Checking in progress|Verificação em andamento|Verificando|check limit|limite di[aá]rio|try again tomorrow/i);
 });
