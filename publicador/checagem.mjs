@@ -37,6 +37,23 @@ export function esperaAChecagem(post) {
 export const CHECAGEM_PULADA = 'sem checagem: a creator autorizou publicar sem esperar a checagem do TikTok';
 
 /**
+ * O que fazer quando o TikTok pergunta "Continue to post?" (04/12/2026). O rótulo do botão de confirmar NUNCA foi visto: sem o botão, o kit VOLTA ao caminho
+ * de sempre (espera a checagem e clica de novo) — o primeiro clique não valeu, então o pior caso é o comportamento de hoje, nunca o "não confirmado" em todo
+ * post. Depois de confirmar uma vez, nunca um segundo clique (o post pode ter ido): o desfecho fica para a lista de posts.
+ */
+export function decisaoNoDialogo({ semChecagem, temBotao, jaConfirmou }) {
+  if (!semChecagem) return 'esperar-checagem';
+  if (jaConfirmou) return 'nao-clicar-de-novo';
+  return temBotao ? 'confirmar' : 'voltar-a-esperar';
+}
+
+/** Os rótulos dos botões do diálogo, curtos e sem repetir, no fim da `checagem` (o campo que o operário guarda): é por eles que se aprende o botão. */
+export function comRotulosDoDialogo(checagem, rotulos) {
+  const limpos = [...new Set((rotulos || []).map((s) => String(s).replace(/\s+/g, ' ').trim()).filter(Boolean))].slice(0, 6).map((s) => s.slice(0, 24));
+  return limpos.length > 0 ? `${checagem} · diálogo: ${limpos.join(' | ')}` : checagem;
+}
+
+/**
  * Como acabou a etapa da checagem:
  *  - `ok`: clicou e o TikTok levou à lista de posts;
  *  - `demorou`: a checagem nunca terminou e o clique final NÃO saiu — nada foi postado (falha certa);

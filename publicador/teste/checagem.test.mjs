@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { CHECAGEM_PULADA, MARGEM_DO_PRAZO_MS, PAROU_CHECAGEM_DEMOROU, desfechoDaChecagem, duracaoDaEspera, esperaAChecagem, fimDoPrazo } from '../checagem.mjs';
+import { CHECAGEM_PULADA, MARGEM_DO_PRAZO_MS, PAROU_CHECAGEM_DEMOROU, comRotulosDoDialogo, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, esperaAChecagem, fimDoPrazo } from '../checagem.mjs';
 import { OPCOES_DO_CDP, conectar } from '../comum.mjs';
 
 const MIN = 60_000;
@@ -60,4 +60,20 @@ test('o padrão é esperar a checagem: só semChecagem === true no post.json pul
   assert.equal(esperaAChecagem({ semChecagem: true }), false);
   // O texto da etapa pulada não pode parecer "checagem em andamento" nem "limite diário" para o operário e o servidor.
   assert.doesNotMatch(CHECAGEM_PULADA, /Checking in progress|Verificação em andamento|Verificando|check limit|limite di[aá]rio|try again tomorrow/i);
+});
+
+// O DIÁLOGO "Continue to post?" SEM A CHECAGEM (04/12/2026): o rótulo do botão de confirmar nunca foi visto. Sem o botão, o kit VOLTA ao caminho de
+// sempre (espera a checagem) — o pior caso é o de hoje, nunca o "não confirmado" em todo post. Depois de confirmar uma vez, nunca um segundo clique.
+test('no diálogo: com a checagem, espera; sem ela, confirma uma vez; sem o botão, volta a esperar; depois de confirmar, nunca de novo', () => {
+  assert.equal(decisaoNoDialogo({ semChecagem: false, temBotao: true, jaConfirmou: false }), 'esperar-checagem');
+  assert.equal(decisaoNoDialogo({ semChecagem: true, temBotao: true, jaConfirmou: false }), 'confirmar');
+  assert.equal(decisaoNoDialogo({ semChecagem: true, temBotao: false, jaConfirmou: false }), 'voltar-a-esperar');
+  assert.equal(decisaoNoDialogo({ semChecagem: true, temBotao: true, jaConfirmou: true }), 'nao-clicar-de-novo');
+  assert.equal(decisaoNoDialogo({ semChecagem: true, temBotao: false, jaConfirmou: true }), 'nao-clicar-de-novo');
+});
+
+test('os rótulos do diálogo vão no resultado (é por eles que se aprende o botão), curtos e sem repetir', () => {
+  assert.equal(comRotulosDoDialogo('sem checagem: x', []), 'sem checagem: x');
+  assert.equal(comRotulosDoDialogo('sem checagem: x', [' Cancel ', 'Post', 'Post', '']), 'sem checagem: x · diálogo: Cancel | Post');
+  assert.ok(comRotulosDoDialogo('a', Array.from({ length: 20 }, (_, i) => `botão ${i}`)).length < 200);
 });
