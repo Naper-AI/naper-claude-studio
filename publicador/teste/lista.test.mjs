@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { diaEMes, estadoNaLista, exigenciasDaLinha, horaDaLista, lerLinhaDoPost, procurarRolando, resultadoDaLista } from '../lista.mjs';
+import { diaEMes, estadoNaLista, exigenciasDaLinha, horaDaLista, lerLinhaDoPost, medidaDaLista, procurarRolando, resultadoDaLista } from '../lista.mjs';
 
 // As linhas como a 7b as leu na lista do Studio do p22, em 05/12/2026 (sem a legenda).
 const AGENDADO = 'Dec 5, 8:00 AM (GMT-3) Sao Paulo 0 views';
@@ -334,6 +334,40 @@ test('🔑 c3/15: o agendado de janeiro de 2027 (a lista escreve o ano) é achad
   // E em português.
   const pt = listaQueCarregaAosPoucos([[DE_HOJE, '3 de jan., 2027, 10:00 (GMT-3) São Paulo 0 visualizações']]);
   assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag2027, pausaMs: 0, amb: pt })).achou, true);
+});
+
+test('🔑 c3/406: a lista que não renderizou nada devolve `datas: 0` (é o que separa "não carregou" de "o post não está lá")', async () => {
+  // O job 406 da conta 359: 25 rolagens, 0 candidatas, e o texto da página sem uma data — a lista do Studio não trouxe
+  // linha nenhuma. A busca do operário achou o post 90 s depois. Sem este número, descobrir isso exigia entrar na máquina.
+  const vazia = {
+    document: {
+      body: { innerText: 'TikTok Studio · Posts\nAll posts\nDate\nViews\nComments' },
+      documentElement: { scrollHeight: 800 },
+      querySelectorAll: () => [{ tagName: 'DIV', textContent: 'All posts Date Views', innerText: 'All posts\nDate\nViews' }],
+    },
+    scrollTo() {},
+  };
+  const r = await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...EXIGENCIAS, pausaMs: 0, maxRolagens: 3, amb: vazia });
+  assert.deepEqual([r.achou, r.candidatas, r.datas], [false, 0, 0]);
+
+  // Com a lista carregada e o post lá, a medida conta o que viu.
+  const cheia = listaQueCarregaAosPoucos(CINQUENTA([DE_HOJE, AGENDADO_DO_ALVO]));
+  const ok = await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...EXIGENCIAS, pausaMs: 0, amb: cheia });
+  assert.equal(ok.achou, true);
+  assert.equal(ok.candidatas, 1);
+  assert.ok(ok.datas >= 50, `datas=${ok.datas}`);
+});
+
+test('🔑 a medida que fica no resultado é a da LISTA: a página filtrada da busca não apaga o `datas: 0` do 406', () => {
+  // Sem isto (a revisão da c3), a última chamada era a da BUSCA e o sinal "a lista não trouxe linha nenhuma" sumia.
+  const daLista = medidaDaLista({}, { candidatas: 0, datas: 0 }, false);
+  assert.deepEqual(daLista, { candidatas: 0, datas: 0 });
+  assert.deepEqual(medidaDaLista(daLista, { candidatas: 1, datas: 3 }, true), { candidatas: 0, datas: 0 });
+  // Entre leituras da LISTA vale o maior: a pergunta é se ela chegou a renderizar alguma vez.
+  assert.deepEqual(medidaDaLista(daLista, { candidatas: 2, datas: 50 }, false), { candidatas: 2, datas: 50 });
+  assert.deepEqual(medidaDaLista({ candidatas: 2, datas: 50 }, { candidatas: 0, datas: 0 }, false), { candidatas: 2, datas: 50 });
+  // Sem resposta do navegador, o que já havia fica.
+  assert.deepEqual(medidaDaLista({ candidatas: 1, datas: 9 }, null, false), { candidatas: 1, datas: 9 });
 });
 
 test('o estado da linha publicada sai sem a palavra "views" (a lista põe o número e o cabeçalho diz a coluna)', () => {

@@ -11,7 +11,7 @@ import { args, porta as qualPorta, conectar, esperar, sessaoDoTikTok } from './c
 import { agendarPorCampos, dataIso, ehDataIso, ehHora, valoresDosCampos } from './agenda-campos.mjs';
 import { capaSemTravar } from './capa.mjs';
 import { CHECAGEM_PULADA, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, chaveLigada, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, erroDaChecagem, esperaAChecagem, fimDoPrazo, marcarChaveDaChecagem, passoDaChave, sondarChaves, textoDaChave } from './checagem.mjs';
-import { estadoNaLista, exigenciasDaLinha, lerLinhaDoPost, procurarRolando, resultadoDaLista } from './lista.mjs';
+import { estadoNaLista, exigenciasDaLinha, lerLinhaDoPost, medidaDaLista, procurarRolando, resultadoDaLista } from './lista.mjs';
 
 const { flags, resto } = args();
 const prazo = fimDoPrazo(); // o fim da rodada, quando o operário da Naper o manda (NAPER_FIM_EM); sozinho, sem prazo
@@ -444,11 +444,20 @@ try {
    */
   const emBrasilia = new Date(Date.now() - 3 * 3_600_000);
   const exigencias = exigenciasDaLinha({ agendar, alvo, hoje: { mes: emBrasilia.getUTCMonth() + 1, dia: emBrasilia.getUTCDate(), ano: emBrasilia.getUTCFullYear() } });
-  const conferirNaLista = async (onde, maxRolagens = 25) => {
+  const conferirNaLista = async (onde, maxRolagens = 25, daBusca = false) => {
     if (r.naLista) return true;
     // A legenda inteira vai junto: é o que o `soAColuna` tira do texto antes de contar data e ano (legenda com "verão 2026" ou "até 10 de dez" não decide nada).
     const rol = await page.evaluate(procurarRolando, { trecho, legenda: c.legenda, ...exigencias, maxRolagens, pausaMs: 1200 }).catch(() => null);
     r.rolagens = (r.rolagens || 0) + ((rol && rol.rolagens) || 0);
+    /*
+     * A medida vai no resultado mesmo quando NÃO acha (o job 406 da conta 359): `datas: 0` é a lista que não carregou;
+     * `candidatas` > 0 sem achar é a régua da linha recusando o que viu. O operário e o servidor repassam os três.
+     *
+     * 🪤 Só a da LISTA, e o MAIOR que ela já mostrou (a revisão da c3): a página da BUSCA é filtrada, então o `datas`
+     * dela é pequeno por natureza e apagaria justamente o sinal do 406 ("a lista não trouxe linha nenhuma"). O maior
+     * entre as leituras da lista responde o que interessa — ela chegou a renderizar alguma vez?
+     */
+    Object.assign(r, medidaDaLista(r, rol, daBusca));
     if (rol && rol.achou) { r.naLista = true; r.linhaNaLista = rol.linha; r.conferido = `${onde}, ${r.rolagens} rolagens`; }
     const comoFoi = !rol ? 'não deu para procurar'
       : rol.achou ? 'achei o post'
@@ -472,8 +481,8 @@ try {
       if (r.naLista) break;
       await busca.click(); await page.keyboard.press('Control+A'); await page.keyboard.press('Backspace');
       await busca.type(q, { delay: 20 }); await page.keyboard.press('Enter'); await esperar(5000);
-      // A lista filtrada é curta, mas a mesma régua vale: só a linha DESTE post conta.
-      await conferirNaLista(`busca "${q}" (rodada ${rodada})`, 2);
+      // A lista filtrada é curta, mas a mesma régua vale: só a linha DESTE post conta. `daBusca`: a medida da lista não é sobrescrita pela da página filtrada.
+      await conferirNaLista(`busca "${q}" (rodada ${rodada})`, 2, true);
     }
   }
   log(r.naLista ? 'etapa: conferido na lista' : 'etapa: não apareceu na lista');

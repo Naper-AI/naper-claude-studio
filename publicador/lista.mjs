@@ -154,8 +154,14 @@ export async function procurarRolando(p) {
     return texto().length + '|' + h;
   };
   const dormir = (ms) => new Promise((pronto) => setTimeout(pronto, ms));
+  /**
+   * `datas` (05/12/2026, o job 406 da conta 359): quantas datas o TEXTO da página mostra. É o que separa "a lista não carregou" de
+   * "o post não está nela": no 406 o kit rolou 25 vezes com `datas: 0` — a lista do Studio não trouxe uma linha de post —, e a busca
+   * do operário achou o post 90 s depois. Uma leitura e uma regex: o custo é de nada e a resposta chega ao banco.
+   */
   const resposta = (achada, rolagens, fim, motivo) => ({
-    achou: !!(achada && achada.cru), linha: (achada && achada.cru) || null, candidatas: (achada && achada.candidatas) || 0, rolagens, fim, ...(motivo ? { motivo } : {}),
+    achou: !!(achada && achada.cru), linha: (achada && achada.cru) || null, candidatas: (achada && achada.candidatas) || 0,
+    datas: quantas(normal(texto()), RX_DATA), rolagens, fim, ...(motivo ? { motivo } : {}),
   });
   let rolagens = 0;
   let semCrescer = 0;
@@ -174,6 +180,24 @@ export async function procurarRolando(p) {
     semCrescer = tamanho(nos) === antes ? semCrescer + 1 : 0;
     if (semCrescer >= 2) return resposta(aLinha(nos), rolagens, true);
   }
+}
+
+/**
+ * A MEDIDA DA LISTA que fica no resultado do post (05/12/2026, o job 406 e a revisão da c3). Pura.
+ *
+ * `datas: 0` com rolagens é a lista que não carregou (o 406); `candidatas` > 0 sem achar é a régua da linha recusando o que viu.
+ * 🪤 Duas armadilhas, as duas medidas em campo:
+ *   · a página da BUSCA é filtrada, então o `datas` dela é pequeno por natureza — ela não pode sobrescrever a medida da lista;
+ *   · entre as leituras da lista vale o MAIOR: a pergunta é "a lista chegou a renderizar alguma vez?", e uma rodada azarada não apaga
+ *     o que outra viu.
+ */
+export function medidaDaLista(antes, achada, daBusca) {
+  const atual = { candidatas: (antes && antes.candidatas) || 0, datas: (antes && antes.datas) || 0 };
+  if (daBusca || !achada) return atual;
+  return {
+    candidatas: Math.max(atual.candidatas, achada.candidatas || 0),
+    datas: Math.max(atual.datas, achada.datas || 0),
+  };
 }
 
 /**
