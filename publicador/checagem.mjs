@@ -95,6 +95,69 @@ export function sondarChaves(doc) {
   });
 }
 
+/*
+ * DESMARCAR E REPETIR (05/12/2026, completa a regra final do Santiago): a chave do "Content check lite" fica como a creator escolheu — desligada com
+ * `semChecagem` (ela não ligou "Verificar no TikTok antes de postar"), ligada sem ele. Quem ligou, mas viu a checagem dar erro ANTES do clique (o limite
+ * diário, ou "Something went wrong" no painel), vai com a chave desligada na mesma rodada. A sonda dos posts reais de 05/12 viu a chave (`checagem=true`),
+ * sem rótulo: o kit a acha pela caixa mais perto do texto, e só se for a única chave ali e longe do "Disclose post content" — nunca a chave errada.
+ */
+
+/** O erro da checagem visível antes do clique: `'limite'` (o limite diário de checagens), `'falhou'` ("Something went wrong" no painel) ou `null`. Pura. */
+export function erroDaChecagem({ corpo, painel }) {
+  if (/reached your check limit|limite de verifica/i.test(String(corpo || ''))) return 'limite';
+  if (/Something went wrong|Algo deu errado/i.test(String(painel || ''))) return 'falhou';
+  return null;
+}
+
+/** A chave deve ficar ligada? Só quando a creator quer a checagem e ela não deu erro antes do clique. Pura. */
+export function chaveLigada({ esperaChecagem, erro }) {
+  return esperaChecagem === true && !erro;
+}
+
+/** O que fazer com a chave, pelo que o navegador achou: `'ja-esta'`, `'clicar'` ou `'nao-achou'` (sem chave, ou estado ilegível). Pura. */
+export function passoDaChave({ achou, estado, ligada }) {
+  if (!achou) return 'nao-achou';
+  const esta = estado === 'true' ? true : estado === 'false' ? false : null;
+  if (esta === null) return 'nao-achou';
+  return esta === ligada ? 'ja-esta' : 'clicar';
+}
+
+/** O pedaço curto que vai no fim da `checagem`: como a chave ficou e, se houve, o erro que a desligou. Pura. */
+export function textoDaChave({ ligada, passo, motivo, erro, rotulos }) {
+  const como = ligada ? 'ligada' : 'desligada';
+  const limpos = [...new Set((rotulos || []).map((s) => String(s).replace(/\s+/g, ' ').trim()).filter(Boolean))].slice(0, 4).map((s) => s.slice(0, 24));
+  const partes = {
+    'ja-esta': `já ${como}`,
+    mudou: como,
+    'nao-mudou': `não mudou${limpos.length > 0 ? ` (diálogo: ${limpos.join(' | ')})` : ''}`,
+    'nao-achou': `não achada${motivo ? ` (${motivo})` : ''}`,
+  };
+  const porque = erro ? ` (erro da checagem: ${erro === 'limite' ? 'limite diário' : 'falhou'})` : '';
+  return ` · chave: ${partes[passo] ?? passo}${porque}`;
+}
+
+/**
+ * A chave da checagem, NO NAVEGADOR (`page.evaluate(marcarChaveDaChecagem)`): acha a caixa mais perto do texto "Content check lite" com chave (até 6 níveis),
+ * exige que seja a ÚNICA chave dela e que a caixa não contenha o "Disclose post content" nem o "Content disclosure and ads settings", marca-a com
+ * `data-naper-chave="checagem"` (para o Playwright clicar) e devolve o estado. Sem nenhum nome de fora (🪤 do #16). `doc` é para o DOM falso do teste.
+ */
+export function marcarChaveDaChecagem(doc) {
+  const d = doc || document;
+  const seletor = '[role=switch], input[type=checkbox]';
+  const outras = /Disclose post content|Divulgar conte[uú]do|Content disclosure and ads settings|configura[cç][oõ]es de an[uú]ncio/i;
+  for (const n of [...d.querySelectorAll('[data-naper-chave]')]) n.removeAttribute('data-naper-chave');
+  const el = [...d.querySelectorAll('body *')].find((n) => n.childElementCount === 0 && /Content check lite|Verifica[cç][aã]o de conte[uú]do/i.test(n.textContent || ''));
+  if (!el) return { achou: false, motivo: 'sem texto' };
+  let caixa = el.parentElement;
+  for (let i = 0; i < 6 && caixa && caixa.querySelectorAll(seletor).length === 0; i++) caixa = caixa.parentElement;
+  if (!caixa || caixa.querySelectorAll(seletor).length === 0) return { achou: false, motivo: 'sem chave' };
+  const chaves = [...caixa.querySelectorAll(seletor)];
+  if (chaves.length !== 1 || outras.test(caixa.textContent || '')) return { achou: false, motivo: 'ambígua' };
+  const s = chaves[0];
+  s.setAttribute('data-naper-chave', 'checagem');
+  return { achou: true, estado: s.getAttribute('aria-checked') ?? (s.checked === true ? 'true' : s.checked === false ? 'false' : '?') };
+}
+
 /** Os rótulos dos botões do diálogo, curtos e sem repetir, no fim da `checagem` (o campo que o operário guarda): é por eles que se aprende o botão. */
 export function comRotulosDoDialogo(checagem, rotulos) {
   const limpos = [...new Set((rotulos || []).map((s) => String(s).replace(/\s+/g, ' ').trim()).filter(Boolean))].slice(0, 6).map((s) => s.slice(0, 24));

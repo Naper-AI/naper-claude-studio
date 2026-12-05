@@ -10,7 +10,8 @@ import { spawnSync } from 'node:child_process';
 import { args, porta as qualPorta, conectar, esperar, sessaoDoTikTok } from './comum.mjs';
 import { agendarPorCampos, dataIso, ehDataIso, ehHora, valoresDosCampos } from './agenda-campos.mjs';
 import { capaSemTravar } from './capa.mjs';
-import { CHECAGEM_PULADA, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, esperaAChecagem, fimDoPrazo, sondarChaves } from './checagem.mjs';
+import { CHECAGEM_PULADA, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, chaveLigada, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, erroDaChecagem, esperaAChecagem, fimDoPrazo, marcarChaveDaChecagem, passoDaChave, sondarChaves, textoDaChave } from './checagem.mjs';
+import { estadoNaLista, lerLinhaDoPost, resultadoDaLista } from './lista.mjs';
 
 const { flags, resto } = args();
 const prazo = fimDoPrazo(); // o fim da rodada, quando o operário da Naper o manda (NAPER_FIM_EM); sozinho, sem prazo
@@ -327,11 +328,35 @@ try {
     }
     return st.slice(0, 200) || '(sem painel de checagem)';
   };
+  // DESMARCAR E REPETIR (05/12/2026): a chave da checagem fica como a creator escolheu, e desligada se a checagem deu erro antes do clique
+  // (`checagem.mjs`). Um diálogo ao mexer na chave NUNCA é confirmado às cegas: Cancel deixa a chave como estava (o caminho que já posta) e os rótulos
+  // vão na `checagem`, como os do "Continue to post?" ensinaram o "Post now".
+  const ajustarChaveDaChecagem = async () => {
+    const painel = (await page.getByText(T.checkLite).first().locator('xpath=ancestor::div[2]').innerText().catch(() => '')).replace(/\s+/g, ' ');
+    const erro = erroDaChecagem({ corpo: await page.locator('body').innerText().catch(() => ''), painel });
+    const ligada = chaveLigada({ esperaChecagem: !verificacaoDesligada, erro });
+    const antes = await page.evaluate(marcarChaveDaChecagem).catch(() => ({ achou: false, motivo: 'erro na leitura' }));
+    const passo = passoDaChave({ ...antes, ligada });
+    if (passo !== 'clicar') return textoDaChave({ ligada, passo, motivo: antes.motivo, erro });
+    await page.locator('[data-naper-chave="checagem"]').first().click({ force: true }).catch(() => {});
+    await esperar(1500);
+    let rotulos = [];
+    const dialogo = page.locator('[role=dialog]').last();
+    if (await dialogo.isVisible().catch(() => false)) {
+      rotulos = await dialogo.getByRole('button').allInnerTexts().catch(() => []);
+      await dialogo.getByRole('button', { name: T.cancel }).first().click().catch(() => {}); await esperar(1000);
+    }
+    const depois = await page.evaluate(marcarChaveDaChecagem).catch(() => ({ achou: false }));
+    const mudou = passoDaChave({ ...depois, ligada }) === 'ja-esta';
+    log(`a chave da checagem do TikTok ${mudou ? (ligada ? 'foi ligada' : 'foi desligada') : 'não mudou'}`);
+    return textoDaChave({ ligada, passo: mudou ? 'mudou' : 'nao-mudou', erro, rotulos });
+  };
+  let chaveDaChecagem = '';
   let concluido = false;
   let clicou = false; // o clique final em Publicar/Agendar saiu (depois dele, o post pode ter ido)
   // NUNCA ESPERA (05/12/2026): com ou sem a configuração da creator, o kit clica e confirma o "Continue to post?". Se o diálogo não tiver o botão que o
   // kit conhece, ele VOLTA a esperar a checagem (`decisaoNoDialogo`) até o fim deste post. O `semChecagem` do post.json diz que a creator NÃO ligou a
-  // verificação: por ora só o texto muda; o desmarcar da caixa entra quando a sonda ensinar o seletor.
+  // verificação: a chave da checagem vai desligada (`ajustarChaveDaChecagem`).
   let semEsperar = true;
   const verificacaoDesligada = !esperaAChecagem(c);
   let jaConfirmou = false;
@@ -340,7 +365,11 @@ try {
     // Com prazo (a máquina da Naper), a espera é cortada a tempo de descartar e responder (`checagem.mjs`).
     const ms = duracaoDaEspera({ agora: Date.now(), fim: prazo });
     if (ms <= 0) break;
-    if (semEsperar) { await fecharAvisos(page); r.checagem = verificacaoDesligada ? CHECAGEM_PULADA : SEM_ESPERAR_A_CHECAGEM; log('sem esperar a checagem do TikTok: ela segue do lado do TikTok'); }
+    if (semEsperar) {
+      await fecharAvisos(page); r.checagem = verificacaoDesligada ? CHECAGEM_PULADA : SEM_ESPERAR_A_CHECAGEM; log('sem esperar a checagem do TikTok: ela segue do lado do TikTok');
+      // Depois do `fecharAvisos` (ele aperta "Turn on" nos avisos), uma vez só: o `semEsperar` não volta a valer nesta rodada.
+      if (!chaveDaChecagem) chaveDaChecagem = await ajustarChaveDaChecagem();
+    }
     else r.checagem = await esperarChecagem(ms);
     log('etapa: checagem do TikTok terminou');
     // O TikTok limita as checagens de conteúdo por dia ("You've reached your check limit for today"): sem a checagem, não posta.
@@ -386,7 +415,7 @@ try {
     // Sem a checagem (e sem ter voltado a esperá-la), um clique só: sem a lista de posts, o desfecho é "não confirmado" (conferir antes), nunca um segundo.
     if (semEsperar && !concluido) break;
   }
-  r.checagem = comSondaDasChaves(comRotulosDoDialogo(r.checagem, rotulosDoDialogo), sondaDasChaves);
+  r.checagem = comSondaDasChaves(comRotulosDoDialogo(r.checagem + chaveDaChecagem, rotulosDoDialogo), sondaDasChaves);
   const desfecho = desfechoDaChecagem({ concluido, clicou });
   // A checagem nunca terminou e o clique final não saiu: nada foi postado. Descarta o rascunho (não fica aberto na aba).
   if (desfecho === 'demorou') {
@@ -421,9 +450,15 @@ try {
     }
   }
   log(r.naLista ? 'etapa: conferido na lista' : 'etapa: não apareceu na lista');
+  // O estado REAL na lista (`lista.mjs`): agendado = data futura com "(GMT-3)"; publicado = sem o fuso, com as views. Sem ler, fica a intenção, como antes.
+  if (r.naLista) {
+    r.linhaNaLista = await page.evaluate(lerLinhaDoPost, c.legenda.slice(0, 40)).catch(() => null);
+    r.estadoNaLista = estadoNaLista(r.linhaNaLista);
+    log(`estado na lista: ${r.estadoNaLista ?? 'não lido'}`);
+  }
   r.ondeConferir = 'https://www.tiktok.com/tiktokstudio/content';
   r.foto = await foto('lista-posts.png');
-  await parar(r.naLista ? 0 : 8, { ok: r.naLista, resultado: r.naLista ? (agendar ? 'agendado: apareceu na lista de posts' : 'postado: apareceu na lista de posts') : 'voltou para a lista mas ainda não vi o post nela; confira em ' + r.ondeConferir });
+  await parar(r.naLista ? 0 : 8, { ok: r.naLista, resultado: r.naLista ? resultadoDaLista({ agendar, estado: r.estadoNaLista }) : 'voltou para a lista mas ainda não vi o post nela; confira em ' + r.ondeConferir });
 } catch (e) {
   let f = null; try { f = await foto('erro.png'); } catch { /* ok */ }
   await parar(1, { ok: false, erro: String(e.message).split('\n')[0], foto: f, dica: 'Nada foi confirmado. Confira a aba do TikTok Studio antes de repetir.' });
