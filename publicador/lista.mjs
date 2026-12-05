@@ -74,14 +74,31 @@ export async function procurarRolando(p) {
   const temPalavra = (linha, x) => (' ' + linha + ' ').includes(' ' + x + ' ');
   const quantas = (linha, rx) => (linha.match(rx) || []).length;
   const quantasVezes = (linha, x) => (x ? linha.split(x).length - 1 : 0);
-  /** A candidata é UMA LINHA com esta legenda (e não um contêiner de várias)? O trecho uma vez só e uma data só. */
-  const ehLinha = (linha) => quantasVezes(linha, t) === 1 && quantas(linha, RX_DATA) === 1;
+  /**
+   * A LEGENDA FORA DA CONTA (a revisão da c3, casos 10 e 11): legenda com ano ("verão 2026") ou com data ("até 10 de dez") fazia a linha ser recusada, porque
+   * a data e o ano eram contados no texto inteiro. Tira do texto o trecho e o quanto da legenda aparece dali (ela pode vir cortada pelo Studio) e conta no
+   * RESTO — a data, a hora e o fuso que decidem são os da coluna, nunca palavras da legenda. É o mesmo cuidado do `lerLinhaDoPost`.
+   */
+  const legenda = normal(p && p.legenda) || t;
+  const soAColuna = (linha) => {
+    const i = linha.indexOf(t);
+    if (i < 0) return linha;
+    let n = t.length;
+    while (n < legenda.length && linha.startsWith(legenda.slice(0, n + 1), i)) n += 1;
+    return limpo(linha.slice(0, i) + ' ' + linha.slice(i + n));
+  };
+  /** A candidata é UMA LINHA com esta legenda (e não um contêiner de várias)? O trecho uma vez só e uma data só, na coluna. */
+  const ehLinha = (linha) => quantasVezes(linha, t) === 1 && quantas(soAColuna(linha), RX_DATA) === 1;
   /**
    * E é a linha DO POST PEDIDO? Na dúvida, NÃO — falso negativo custa um `aConfirmar`; falso positivo é post perdido em silêncio.
-   * Sem ano explícito (o nosso está a menos de 10 dias) e cada exigência por palavra inteira.
+   * Sem ano explícito na coluna (o nosso post está a menos de 10 dias) e cada exigência por palavra inteira, também na coluna: assim a duração da capa
+   * ("10:00") não passa por horário, e nada da legenda entra na conta.
    */
-  const aceita = (linha) => ehLinha(linha) && !RX_ANO.test(linha)
-    && grupos.every((g) => g.some((x) => temPalavra(linha, x))) && !proibidos.some((x) => temPalavra(linha, x));
+  const aceita = (linha) => {
+    if (!ehLinha(linha)) return false;
+    const coluna = soAColuna(linha);
+    return !RX_ANO.test(coluna) && grupos.every((g) => g.some((x) => temPalavra(coluna, x))) && !proibidos.some((x) => temPalavra(coluna, x));
+  };
   /** Todos os elementos, UMA vez por rodada: a mesma leitura serve para achar as linhas e as caixas que rolam. */
   const todos = () => (d.querySelectorAll ? [...d.querySelectorAll('body *')] : []);
   const PULAR = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, HEAD: 1, TITLE: 1 };
@@ -92,10 +109,15 @@ export async function procurarRolando(p) {
    */
   const candidatas = (nos) => {
     const comOTrecho = [];
+    // 🪤 UMA por texto (a revisão da c3, caso 9): a legenda vem em vários `span`, e cada embrulho dela repete o MESMO texto. Sem isto, as 20 vagas
+    // ficavam todas com embrulhos de uma legenda só e a linha do post, que é maior, nem era lida.
+    const vistos = {};
     for (const n of nos) {
       if (!n || PULAR[n.tagName]) continue;
       const bruto = normal(n.textContent);
-      if (bruto.includes(t)) comOTrecho.push({ n, tam: bruto.length });
+      if (!bruto.includes(t) || vistos[bruto]) continue;
+      vistos[bruto] = 1;
+      comOTrecho.push({ n, tam: bruto.length });
     }
     comOTrecho.sort((a, b) => a.tam - b.tam);
     return comOTrecho.slice(0, 20); // as menores bastam: a linha do post está entre elas, e `innerText` custa layout
@@ -164,7 +186,15 @@ export async function procurarRolando(p) {
  * vírgula, ponto e dois-pontos não importam.
  */
 export function exigenciasDaLinha({ agendar, alvo, hoje }) {
-  if (agendar && alvo) return { exigir: [diaEMes(alvo), horaDaLista(alvo.hh, alvo.mm), ['(GMT']], proibir: [] };
+  if (agendar && alvo) {
+    const datas = diaEMes(alvo);
+    const horas = horaDaLista(alvo.hh, alvo.mm);
+    // 🪤 A data e a hora JUNTAS, na ordem em que a coluna as escreve ("Dec 5, 6:00 PM", "5 de dez., 18:00"): soltas, a hora de 24 h casava com a
+    // DURAÇÃO da capa ("10:00") — a revisão da c3, item (c).
+    const juntas = [];
+    for (const dia of datas) for (const hora of horas) juntas.push(`${dia} ${hora}`);
+    return { exigir: juntas.length > 0 ? [juntas, ['(GMT']] : [], proibir: [] };
+  }
   if (!agendar && hoje) return { exigir: [diaEMes(hoje)], proibir: [] };
   return { exigir: [], proibir: [] }; // sem data: só o trecho, como antes (não deve acontecer)
 }
@@ -188,13 +218,17 @@ export function horaDaLista(hh, mm) {
   return [`${doze}:${m} ${h < 12 ? 'AM' : 'PM'}`, `${String(h).padStart(2, '0')}:${m}`];
 }
 
-/** O estado que a linha mostra: `'agendado'` (o fuso, como "(GMT-3) Sao Paulo"), `'publicado'` (sem o fuso, com as views) ou `null` (não deu para ler). Pura. */
+/**
+ * O estado que a linha mostra: `'agendado'` (o fuso, como "(GMT-3) Sao Paulo"), `'publicado'` (sem o fuso) ou `null` (não deu para ler). Pura.
+ * 🪤 05/12/2026, a revisão da c3 no Chrome real: a lista mostra o número de views SEM a palavra "views" (ela está no cabeçalho da coluna), e aí a linha
+ * publicada saía `null`. Uma DATA sem o fuso já é publicado — o agendado do Studio sempre traz o fuso, que é o que os dois têm de diferente.
+ */
 export function estadoNaLista(linha) {
   const t = String(linha || '');
   if (!t) return null;
   if (/\(GMT\s*[+\-−]?\s*\d/i.test(t)) return 'agendado';
   if (/\d[\d.,]*\s*(K|M|mil|mi)?\s*(views?\b|visualiza)/i.test(t)) return 'publicado';
-  return null;
+  return /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2}\b|\d{1,2} de [a-zç]+/i.test(t) ? 'publicado' : null;
 }
 
 /**
