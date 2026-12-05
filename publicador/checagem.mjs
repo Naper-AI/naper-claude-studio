@@ -67,6 +67,34 @@ export function comSondaDasChaves(checagem, areas) {
   return `${checagem} · chaves: ${partes.join(' ')}`.slice(0, 400);
 }
 
+/**
+ * A SONDA, a função que roda NO NAVEGADOR (`page.evaluate(sondarChaves)`): lê, sem clicar, o estado e o rótulo das chaves perto do "Content check lite", do
+ * "Disclose post content" e do "Content disclosure and ads settings". 🪤 O Playwright manda só o TEXTO da função ao navegador: ela não pode usar nenhum
+ * nome de fora dela (no #16, `[checagem, …]` sem aspas virou ReferenceError, e a sonda ficou muda). `doc` existe para o teste dar um DOM falso.
+ */
+export function sondarChaves(doc) {
+  const d = doc || document;
+  const areas = [
+    ['checagem', /Content check lite|Verifica[cç][aã]o de conte[uú]do/i],
+    ['divulgar', /Disclose post content|Divulgar conte[uú]do/i],
+    ['anuncios', /Content disclosure and ads settings|configura[cç][oõ]es de an[uú]ncio/i],
+  ];
+  return areas.map(([area, rx]) => {
+    const el = [...d.querySelectorAll('body *')].find((n) => n.childElementCount === 0 && rx.test(n.textContent || ''));
+    if (!el) return { area, achou: false };
+    // O ancestral MAIS PERTO que tem uma chave (até 6 níveis): subir um número fixo de níveis chegava à caixa comum e misturava as chaves das áreas vizinhas.
+    const seletor = '[role=switch], input[type=checkbox]';
+    let caixa = el.parentElement;
+    for (let i = 0; i < 6 && caixa && caixa.querySelectorAll(seletor).length === 0; i++) caixa = caixa.parentElement;
+    if (!caixa) return { area, achou: true, chaves: [] };
+    const chaves = [...caixa.querySelectorAll(seletor)].slice(0, 3).map((s) => ({
+      estado: s.getAttribute('aria-checked') ?? (s.checked === true ? 'true' : s.checked === false ? 'false' : '?'),
+      rotulo: s.getAttribute('aria-label') || '',
+    }));
+    return { area, achou: true, chaves };
+  });
+}
+
 /** Os rótulos dos botões do diálogo, curtos e sem repetir, no fim da `checagem` (o campo que o operário guarda): é por eles que se aprende o botão. */
 export function comRotulosDoDialogo(checagem, rotulos) {
   const limpos = [...new Set((rotulos || []).map((s) => String(s).replace(/\s+/g, ' ').trim()).filter(Boolean))].slice(0, 6).map((s) => s.slice(0, 24));

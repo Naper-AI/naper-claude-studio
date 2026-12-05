@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { CHECAGEM_PULADA, MARGEM_DO_PRAZO_MS, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, esperaAChecagem, fimDoPrazo } from '../checagem.mjs';
+import { CHECAGEM_PULADA, MARGEM_DO_PRAZO_MS, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, esperaAChecagem, fimDoPrazo, sondarChaves } from '../checagem.mjs';
 import { OPCOES_DO_CDP, conectar } from '../comum.mjs';
 
 const MIN = 60_000;
@@ -94,4 +94,39 @@ test('a sonda das chaves: curta, com a área, o estado e o rótulo; área não a
 
 test('nunca espera: o texto da etapa sem espera não parece checagem em andamento nem limite diário', () => {
   assert.doesNotMatch(SEM_ESPERAR_A_CHECAGEM, /Checking in progress|Verificação em andamento|Verificando|check limit|limite di[aá]rio|try again tomorrow/i);
+});
+
+/*
+ * 🔴 05/12/2026, o kit #16: a sonda tinha `[checagem, …]` SEM aspas (o shell comeu as aspas na hora de escrever). Dentro do `page.evaluate` isso é um
+ * ReferenceError no navegador, o `.catch` devolvia `[]`, e a sonda ficava muda — sem quebrar o post, então nada avisava. Agora a sonda é uma função pura
+ * (`sondarChaves`), passada ao `page.evaluate`, e este teste a roda num DOM falso, também DEPOIS de serializá-la como o Playwright faz.
+ */
+function domFalso() {
+  const no = (texto, filhos = [], attrs = {}) => {
+    const n = { textContent: texto, childElementCount: filhos.length, parentElement: null, filhos, attrs, getAttribute: (k) => (k in attrs ? attrs[k] : null) };
+    for (const f of filhos) f.parentElement = n;
+    n.querySelectorAll = () => { const fora = []; const andar = (x) => { for (const f of x.filhos) { if (f.attrs.role === 'switch' || f.attrs.type === 'checkbox') fora.push(f); andar(f); } }; andar(n); return fora; };
+    return n;
+  };
+  const chaveChecagem = no('', [], { role: 'switch', 'aria-checked': 'true', 'aria-label': 'Content check lite' });
+  const chaveDivulgar = no('', [], { role: 'switch', 'aria-checked': 'false' });
+  const checagem = no('', [no('', [no('', [no('Content check lite')]), chaveChecagem])]);
+  const divulgar = no('', [no('', [no('', [no('Disclose post content')]), chaveDivulgar])]);
+  const corpo = no('', [no('', [checagem, divulgar])]);
+  const todos = []; const andar = (x) => { for (const f of x.filhos) { todos.push(f); andar(f); } }; andar(corpo);
+  return { querySelectorAll: () => todos };
+}
+
+test('a sonda roda de verdade (num DOM falso): acha as áreas, lê o estado e o rótulo das chaves; área ausente = achou false', () => {
+  const r = sondarChaves(domFalso());
+  assert.deepEqual(r.map((a) => a.area), ['checagem', 'divulgar', 'anuncios']);
+  assert.deepEqual(r[0], { area: 'checagem', achou: true, chaves: [{ estado: 'true', rotulo: 'Content check lite' }] });
+  assert.equal(r[1].chaves[0].estado, 'false');
+  assert.deepEqual(r[2], { area: 'anuncios', achou: false });
+});
+
+test('a sonda sobrevive à serialização do page.evaluate (só usa o próprio argumento: nenhum nome de fora)', () => {
+  // O Playwright manda o `toString()` da função ao navegador: refazê-la do texto, sem o escopo do módulo, é o que pega um nome solto.
+  const refeita = new Function(`return (${sondarChaves.toString()})`)();
+  assert.equal(refeita(domFalso())[0].achou, true);
 });
