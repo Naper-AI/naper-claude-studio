@@ -33,6 +33,57 @@ export function lerLinhaDoPost(trecho, doc) {
   return null;
 }
 
+/**
+ * PROCURAR O POST ROLANDO A LISTA, NO NAVEGADOR (`page.evaluate(procurarRolando, { trecho })`).
+ *
+ * 🔴 **De onde isto veio** (05/12/2026, a conta 359): os jobs 385 e 386 ESTAVAM agendados no TikTok, no horário certo e sem duplicata, e o kit respondeu
+ * "voltou para a lista mas ainda não vi o post nela" — o rascunho ficou 24 h bloqueado como incerto e a creator foi mandada conferir um post que estava lá.
+ * Com ~50 agendados, a lista do Studio **carrega aos poucos** e mostra primeiro os mais DISTANTES: o post de hoje só aparece depois de rolar (4 rolagens na
+ * lista real). A leitura do texto da página sem rolar não o achava, e a busca do Studio demora a indexar post novo — os dois caminhos falhavam juntos.
+ *
+ * Rola a janela e as caixas que rolam por dentro; para quando acha o trecho, quando a lista não cresce em duas rodadas (o fim) ou no teto de rolagens.
+ * Devolve `{ achou, rolagens, fim, motivo? }` e **nunca lança** — não achar é resposta, não erro: quem chama segue para a busca, como antes. Sem nenhum nome
+ * de fora (🪤 do #16: o Playwright manda só o texto da função). `amb` é a janela falsa do teste; no navegador, a `window`.
+ */
+export async function procurarRolando(p) {
+  const janela = (p && p.amb) || (typeof window === 'undefined' ? null : window);
+  const d = janela && janela.document;
+  const limpo = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+  const t = limpo(p && p.trecho);
+  if (!d || !t) return { achou: false, rolagens: 0, fim: true, motivo: d ? 'sem trecho' : 'sem janela' };
+  const max = p && p.maxRolagens > 0 ? p.maxRolagens : 25;
+  const pausa = p && p.pausaMs >= 0 ? p.pausaMs : 1200;
+  const texto = () => limpo(d.body && (d.body.innerText || d.body.textContent));
+  // As caixas que rolam POR DENTRO (a lista do Studio às vezes é uma delas, e aí a janela não rola). Sem `getComputedStyle`: duas medidas que o DOM falso
+  // do teste também tem. Recalculadas a cada rodada, porque a caixa pode nascer depois.
+  const caixasQueRolam = () => {
+    const saida = [];
+    const nos = d.querySelectorAll ? d.querySelectorAll('div') : [];
+    for (const n of nos) if (n && n.scrollHeight > n.clientHeight + 200) saida.push(n);
+    return saida;
+  };
+  const tamanho = () => {
+    let h = (d.documentElement && d.documentElement.scrollHeight) || 0;
+    for (const n of caixasQueRolam()) h += n.scrollHeight;
+    return texto().length + '|' + h;
+  };
+  const dormir = (ms) => new Promise((pronto) => setTimeout(pronto, ms));
+  let rolagens = 0;
+  let semCrescer = 0;
+  for (;;) {
+    if (texto().includes(t)) return { achou: true, rolagens, fim: false };
+    if (rolagens >= max) return { achou: false, rolagens, fim: false, motivo: 'teto de rolagens' };
+    const antes = tamanho();
+    if (janela.scrollTo) janela.scrollTo(0, (d.documentElement && d.documentElement.scrollHeight) || 1e7);
+    for (const n of caixasQueRolam()) n.scrollTop = n.scrollHeight;
+    rolagens += 1;
+    await dormir(pausa);
+    // A leva seguinte pode demorar mais que a pausa: só DUAS rodadas sem crescer nada é o fim da lista.
+    semCrescer = tamanho() === antes ? semCrescer + 1 : 0;
+    if (semCrescer >= 2) return { achou: texto().includes(t), rolagens, fim: true };
+  }
+}
+
 /** O estado que a linha mostra: `'agendado'` (o fuso, como "(GMT-3) Sao Paulo"), `'publicado'` (sem o fuso, com as views) ou `null` (não deu para ler). Pura. */
 export function estadoNaLista(linha) {
   const t = String(linha || '');
