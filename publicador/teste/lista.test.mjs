@@ -396,6 +396,17 @@ test('🔑 na lista virtualizada, `datas` mostra a janela montada (não zero) e 
   assert.equal(janela.noFundo(), true, `parou em ${janela.passos()} passos, sem chegar ao fundo`);
 });
 
+test('🔑 c3/V4: na lista virtualizada, `candidatas` conta a linha que a régua VIU e RECUSOU, mesmo que a janela dela já tenha saído', async () => {
+  // Sem este ajuste (a revisão da c3), a conta era só da última janela montada: o sinal "a régua recusou o que viu" sumia.
+  const itens = Array.from({ length: 50 }, (_, i) => [`Agendado distante nº ${i + 1} #moda`, `Dec ${8 + (i % 2)}, 9:00 AM (GMT-3) Sao Paulo 0 views`]);
+  itens[12] = [DE_HOJE, 'Nov 20, 3:28 PM 1.2K views']; // o post VELHO com a mesma legenda, no meio
+  const janela = listaVirtualizada(itens);
+  const r = await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...EXIGENCIAS, pausaMs: 0, maxRolagens: 40, amb: janela });
+  assert.equal(r.achou, false);
+  assert.equal(r.candidatas, 1, 'a linha do velho foi vista e recusada: tem de aparecer na conta');
+  assert.equal(r.fim, true);
+});
+
 test('🔑 c3/406: a lista que não renderizou nada devolve `datas: 0` (é o que separa "não carregou" de "o post não está lá")', async () => {
   // O job 406 da conta 359: 25 rolagens, 0 candidatas, e o texto da página sem uma data — a lista do Studio não trouxe
   // linha nenhuma. A busca do operário achou o post 90 s depois. Sem este número, descobrir isso exigia entrar na máquina.

@@ -187,8 +187,15 @@ export async function procurarRolando(p) {
    */
   let maisDatas = 0;
   const contarDatas = () => { maisDatas = Math.max(maisDatas, quantas(normal(texto()), RX_DATA)); return maisDatas; };
+  /**
+   * `candidatas` é o MAIOR dos passos, pelo mesmo motivo do `datas` (a revisão da c3): na lista virtualizada, a linha com a mesma legenda que a
+   * régua VIU e RECUSOU costuma estar numa janela que já saiu do DOM — contada só no último passo, ela sairia 0, e é justo esse o sinal de
+   * "a régua recusou o que viu".
+   */
+  let maisCandidatas = 0;
+  const contarCandidatas = (achada) => { maisCandidatas = Math.max(maisCandidatas, (achada && achada.candidatas) || 0); return maisCandidatas; };
   const resposta = (achada, rolagens, fim, motivo) => ({
-    achou: !!(achada && achada.cru), linha: (achada && achada.cru) || null, candidatas: (achada && achada.candidatas) || 0,
+    achou: !!(achada && achada.cru), linha: (achada && achada.cru) || null, candidatas: contarCandidatas(achada),
     datas: contarDatas(), rolagens, fim, ...(motivo ? { motivo } : {}),
   });
   let rolagens = 0;
@@ -197,6 +204,7 @@ export async function procurarRolando(p) {
     let nos = todos();
     contarDatas();
     const achada = aLinha(nos);
+    contarCandidatas(achada);
     if (achada && achada.cru) return resposta(achada, rolagens, false);
     if (rolagens >= max) return resposta(achada, rolagens, false, 'teto de rolagens');
     const antes = tamanho(nos);
