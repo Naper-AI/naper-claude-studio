@@ -49,39 +49,108 @@ export async function procurarRolando(p) {
   const janela = (p && p.amb) || (typeof window === 'undefined' ? null : window);
   const d = janela && janela.document;
   const limpo = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-  const t = limpo(p && p.trecho);
+  // A comparação é feita no texto NORMALIZADO (sem acento, sem pontuação, minúsculo): assim "Dec 5, 8:00 AM (GMT-3)" casa com
+  // "dec 5" e com "8 00 am" sem depender de vírgula, ponto ou dois-pontos — e as duas pontas são normalizadas do mesmo jeito.
+  const normal = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  const t = normal(p && p.trecho);
   if (!d || !t) return { achou: false, rolagens: 0, fim: true, motivo: d ? 'sem trecho' : 'sem janela' };
-  const max = p && p.maxRolagens > 0 ? p.maxRolagens : 25;
+  const max = p && p.maxRolagens >= 0 ? p.maxRolagens : 25;
   const pausa = p && p.pausaMs >= 0 ? p.pausaMs : 1200;
+  // O que a linha do post TEM de ter (cada grupo, pelo menos um) e o que não pode ter: ver `exigenciasDaLinha`.
+  const grupos = (Array.isArray(p && p.exigir) ? p.exigir : []).map((g) => (Array.isArray(g) ? g : [g]).map(normal).filter(Boolean)).filter((g) => g.length > 0);
+  const proibidos = (Array.isArray(p && p.proibir) ? p.proibir : []).map(normal).filter(Boolean);
+  const sinal = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}\b|\d{1,2} de [a-z]+|\bviews?\b|visualiza|gmt/;
+  const aceita = (linha) => grupos.every((g) => g.some((x) => linha.includes(x))) && !proibidos.some((x) => linha.includes(x));
+  /** Todos os elementos, UMA vez por rodada: a mesma leitura serve para achar as linhas e as caixas que rolam. */
+  const todos = () => (d.querySelectorAll ? [...d.querySelectorAll('body *')] : []);
+  /** As linhas MÍNIMAS que contêm o trecho e um sinal de data/views: uma por post (os ancestrais, que contêm outra linha, saem). */
+  const linhasDoTrecho = (nos) => {
+    const achados = [];
+    for (const n of nos) {
+      const cru = limpo(n && n.textContent);
+      const norm = normal(cru);
+      if (norm.includes(t) && sinal.test(norm)) achados.push({ cru, norm });
+    }
+    achados.sort((a, b) => a.norm.length - b.norm.length);
+    const minimas = [];
+    for (const l of achados) if (!minimas.some((m) => l.norm.includes(m.norm))) minimas.push(l);
+    return minimas;
+  };
+  /** A linha que CONTA, ou `null` (nenhuma, ou só as que não servem — um post velho com a mesma legenda, por exemplo). */
+  const aLinha = (nos) => {
+    const linhas = linhasDoTrecho(nos);
+    for (const l of linhas) if (aceita(l.norm)) return { ...l, candidatas: linhas.length };
+    return linhas.length > 0 ? { cru: null, norm: null, candidatas: linhas.length } : null;
+  };
   const texto = () => limpo(d.body && (d.body.innerText || d.body.textContent));
   // As caixas que rolam POR DENTRO (a lista do Studio às vezes é uma delas, e aí a janela não rola). Sem `getComputedStyle`: duas medidas que o DOM falso
   // do teste também tem. Recalculadas a cada rodada, porque a caixa pode nascer depois.
-  const caixasQueRolam = () => {
-    const saida = [];
-    const nos = d.querySelectorAll ? d.querySelectorAll('div') : [];
-    for (const n of nos) if (n && n.scrollHeight > n.clientHeight + 200) saida.push(n);
-    return saida;
-  };
-  const tamanho = () => {
+  const caixasQueRolam = (nos) => nos.filter((n) => n && n.scrollHeight > n.clientHeight + 200);
+  const tamanho = (nos) => {
     let h = (d.documentElement && d.documentElement.scrollHeight) || 0;
-    for (const n of caixasQueRolam()) h += n.scrollHeight;
+    for (const n of caixasQueRolam(nos)) h += n.scrollHeight;
     return texto().length + '|' + h;
   };
   const dormir = (ms) => new Promise((pronto) => setTimeout(pronto, ms));
+  const resposta = (achada, rolagens, fim, motivo) => ({
+    achou: !!(achada && achada.cru), linha: (achada && achada.cru) || null, candidatas: (achada && achada.candidatas) || 0, rolagens, fim, ...(motivo ? { motivo } : {}),
+  });
   let rolagens = 0;
   let semCrescer = 0;
   for (;;) {
-    if (texto().includes(t)) return { achou: true, rolagens, fim: false };
-    if (rolagens >= max) return { achou: false, rolagens, fim: false, motivo: 'teto de rolagens' };
-    const antes = tamanho();
+    let nos = todos();
+    const achada = aLinha(nos);
+    if (achada && achada.cru) return resposta(achada, rolagens, false);
+    if (rolagens >= max) return resposta(achada, rolagens, false, 'teto de rolagens');
+    const antes = tamanho(nos);
     if (janela.scrollTo) janela.scrollTo(0, (d.documentElement && d.documentElement.scrollHeight) || 1e7);
-    for (const n of caixasQueRolam()) n.scrollTop = n.scrollHeight;
+    for (const n of caixasQueRolam(nos)) n.scrollTop = n.scrollHeight;
     rolagens += 1;
     await dormir(pausa);
     // A leva seguinte pode demorar mais que a pausa: só DUAS rodadas sem crescer nada é o fim da lista.
-    semCrescer = tamanho() === antes ? semCrescer + 1 : 0;
-    if (semCrescer >= 2) return { achou: texto().includes(t), rolagens, fim: true };
+    nos = todos();
+    semCrescer = tamanho(nos) === antes ? semCrescer + 1 : 0;
+    if (semCrescer >= 2) return resposta(aLinha(nos), rolagens, true);
   }
+}
+
+/**
+ * O QUE A LINHA DO POST TEM DE TER PARA CONTAR (05/12/2026, revisão do kit #21). Pura.
+ *
+ * 🔴 Sem isto, a rolagem é PERIGOSA: um post VELHO com os mesmos 40 caracteres de legenda, lá embaixo na lista, seria achado — e, num
+ * job de agendar, a linha dele (publicada) faria o resultado virar "postado: … já publicado, não agendado" com `ok: true`. O job
+ * ficaria como feito sem o post existir: post perdido em silêncio, o pior desfecho possível.
+ *
+ * Num AGENDAMENTO, só vale a linha agendada do horário pedido: o dia e o mês, a hora (nos dois formatos que o Studio usa) e o fuso,
+ * que é o que distingue um agendado de um publicado. Em "postar agora", vale a linha de HOJE. Achar só as que não servem = não achou:
+ * o kit segue para a busca e, no fim, o servidor espera a conferência (T-135) — nunca dá `ok`.
+ *
+ * Os textos saem como o Studio escreve (`Dec 5, 8:00 AM (GMT-3) Sao Paulo`, `5 de dez., 18:00`); a comparação é normalizada, então
+ * vírgula, ponto e dois-pontos não importam.
+ */
+export function exigenciasDaLinha({ agendar, alvo, hoje }) {
+  if (agendar && alvo) return { exigir: [diaEMes(alvo), horaDaLista(alvo.hh, alvo.mm), ['(GMT']], proibir: [] };
+  if (!agendar && hoje) return { exigir: [diaEMes(hoje)], proibir: [] };
+  return { exigir: [], proibir: [] }; // sem data: só o trecho, como antes (não deve acontecer)
+}
+
+const MESES_DA_LISTA = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MESES_PT = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+/** O dia e o mês como a lista os escreve, em inglês e em português, com e sem o zero à frente. Pura. */
+export function diaEMes({ mes, dia }) {
+  const m = Number(mes);
+  const d = Number(dia);
+  if (!(m >= 1 && m <= 12) || !(d >= 1 && d <= 31)) return [];
+  const dd = String(d).padStart(2, '0');
+  return [`${MESES_DA_LISTA[m - 1]} ${d}`, `${MESES_DA_LISTA[m - 1]} ${dd}`, `${d} de ${MESES_PT[m - 1]}`, `${dd} de ${MESES_PT[m - 1]}`];
+}
+/** A hora como a lista a escreve: 12 horas com AM/PM (o inglês) e 24 horas (o português). `hh`/`mm` são strings de dois dígitos. Pura. */
+export function horaDaLista(hh, mm) {
+  const h = Number(hh);
+  const m = String(mm).padStart(2, '0');
+  if (!(h >= 0 && h <= 23) || !/^[0-5][0-9]$/.test(m)) return [];
+  const doze = h % 12 === 0 ? 12 : h % 12;
+  return [`${doze}:${m} ${h < 12 ? 'AM' : 'PM'}`, `${String(h).padStart(2, '0')}:${m}`];
 }
 
 /** O estado que a linha mostra: `'agendado'` (o fuso, como "(GMT-3) Sao Paulo"), `'publicado'` (sem o fuso, com as views) ou `null` (não deu para ler). Pura. */
