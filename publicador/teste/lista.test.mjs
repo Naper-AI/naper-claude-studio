@@ -336,6 +336,28 @@ test('🔑 c3/15: o agendado de janeiro de 2027 (a lista escreve o ano) é achad
   assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag2027, pausaMs: 0, amb: pt })).achou, true);
 });
 
+test('🔑 c3/406: a lista que não renderizou nada devolve `datas: 0` (é o que separa "não carregou" de "o post não está lá")', async () => {
+  // O job 406 da conta 359: 25 rolagens, 0 candidatas, e o texto da página sem uma data — a lista do Studio não trouxe
+  // linha nenhuma. A busca do operário achou o post 90 s depois. Sem este número, descobrir isso exigia entrar na máquina.
+  const vazia = {
+    document: {
+      body: { innerText: 'TikTok Studio · Posts\nAll posts\nDate\nViews\nComments' },
+      documentElement: { scrollHeight: 800 },
+      querySelectorAll: () => [{ tagName: 'DIV', textContent: 'All posts Date Views', innerText: 'All posts\nDate\nViews' }],
+    },
+    scrollTo() {},
+  };
+  const r = await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...EXIGENCIAS, pausaMs: 0, maxRolagens: 3, amb: vazia });
+  assert.deepEqual([r.achou, r.candidatas, r.datas], [false, 0, 0]);
+
+  // Com a lista carregada e o post lá, a medida conta o que viu.
+  const cheia = listaQueCarregaAosPoucos(CINQUENTA([DE_HOJE, AGENDADO_DO_ALVO]));
+  const ok = await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...EXIGENCIAS, pausaMs: 0, amb: cheia });
+  assert.equal(ok.achou, true);
+  assert.equal(ok.candidatas, 1);
+  assert.ok(ok.datas >= 50, `datas=${ok.datas}`);
+});
+
 test('o estado da linha publicada sai sem a palavra "views" (a lista põe o número e o cabeçalho diz a coluna)', () => {
   assert.equal(estadoNaLista('Dec 4, 2:00 PM 81'), 'publicado');
   assert.equal(estadoNaLista('4 de dez., 14:00 81'), 'publicado');

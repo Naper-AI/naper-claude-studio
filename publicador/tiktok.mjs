@@ -449,6 +449,10 @@ try {
     // A legenda inteira vai junto: é o que o `soAColuna` tira do texto antes de contar data e ano (legenda com "verão 2026" ou "até 10 de dez" não decide nada).
     const rol = await page.evaluate(procurarRolando, { trecho, legenda: c.legenda, ...exigencias, maxRolagens, pausaMs: 1200 }).catch(() => null);
     r.rolagens = (r.rolagens || 0) + ((rol && rol.rolagens) || 0);
+    // A medida vai no resultado mesmo quando NÃO acha (o job 406 da conta 359): `datas: 0` é a lista que não carregou;
+    // `candidatas` > 0 sem achar é a régua da linha recusando o que viu. O operário e o servidor repassam os três.
+    r.candidatas = (rol && rol.candidatas) || 0;
+    r.datas = (rol && rol.datas) || 0;
     if (rol && rol.achou) { r.naLista = true; r.linhaNaLista = rol.linha; r.conferido = `${onde}, ${r.rolagens} rolagens`; }
     const comoFoi = !rol ? 'não deu para procurar'
       : rol.achou ? 'achei o post'

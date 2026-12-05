@@ -154,8 +154,14 @@ export async function procurarRolando(p) {
     return texto().length + '|' + h;
   };
   const dormir = (ms) => new Promise((pronto) => setTimeout(pronto, ms));
+  /**
+   * `datas` (05/12/2026, o job 406 da conta 359): quantas datas o TEXTO da página mostra. É o que separa "a lista não carregou" de
+   * "o post não está nela": no 406 o kit rolou 25 vezes com `datas: 0` — a lista do Studio não trouxe uma linha de post —, e a busca
+   * do operário achou o post 90 s depois. Uma leitura e uma regex: o custo é de nada e a resposta chega ao banco.
+   */
   const resposta = (achada, rolagens, fim, motivo) => ({
-    achou: !!(achada && achada.cru), linha: (achada && achada.cru) || null, candidatas: (achada && achada.candidatas) || 0, rolagens, fim, ...(motivo ? { motivo } : {}),
+    achou: !!(achada && achada.cru), linha: (achada && achada.cru) || null, candidatas: (achada && achada.candidatas) || 0,
+    datas: quantas(normal(texto()), RX_DATA), rolagens, fim, ...(motivo ? { motivo } : {}),
   });
   let rolagens = 0;
   let semCrescer = 0;
