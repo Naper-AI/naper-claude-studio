@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { args, porta as qualPorta, conectar, esperar, sessaoDoTikTok } from './comum.mjs';
 import { agendarPorCampos, dataIso, ehDataIso, ehHora, valoresDosCampos } from './agenda-campos.mjs';
 import { capaSemTravar } from './capa.mjs';
-import { CHECAGEM_PULADA, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, esperaAChecagem, fimDoPrazo } from './checagem.mjs';
+import { CHECAGEM_PULADA, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, esperaAChecagem, fimDoPrazo, sondarChaves } from './checagem.mjs';
 
 const { flags, resto } = args();
 const prazo = fimDoPrazo(); // o fim da rodada, quando o operário da Naper o manda (NAPER_FIM_EM); sozinho, sem prazo
@@ -310,24 +310,8 @@ try {
 
   // SONDA (05/12/2026, só leitura, NENHUM clique): o estado e o rótulo das chaves na área da checagem, do "Disclose post content" e do "Content
   // disclosure and ads settings". Vai no fim da `checagem`: é pelos posts reais que se aprende o seletor da chave a desmarcar.
-  const sondaDasChaves = await page.evaluate(() => {
-    const areas = [
-      [checagem, /Content check lite|Verifica[cç][aã]o de conte[uú]do/i],
-      [divulgar, /Disclose post content|Divulgar conte[uú]do/i],
-      [anuncios, /Content disclosure and ads settings|configura[cç][oõ]es de an[uú]ncio/i],
-    ];
-    return areas.map(([area, rx]) => {
-      const el = [...document.querySelectorAll('body *')].find((n) => n.childElementCount === 0 && rx.test(n.textContent || ''));
-      if (!el) return { area, achou: false };
-      let caixa = el;
-      for (let i = 0; i < 4 && caixa.parentElement; i++) caixa = caixa.parentElement;
-      const chaves = [...caixa.querySelectorAll('[role=switch], input[type=checkbox]')].slice(0, 3).map((s) => ({
-        estado: s.getAttribute('aria-checked') ?? (s.checked === true ? 'true' : s.checked === false ? 'false' : '?'),
-        rotulo: s.getAttribute('aria-label') || '',
-      }));
-      return { area, achou: true, chaves };
-    });
-  }).catch(() => []);
+  // A função mora em `checagem.mjs` (testada num DOM falso e serializada como o Playwright faz): o #16 a tinha aqui, com os nomes das áreas sem aspas.
+  const sondaDasChaves = await page.evaluate(sondarChaves).catch(() => []);
 
   // 7) Publicar SEM esperar a checagem (regra final do Santiago, 05/12/2026): ela segue do lado do TikTok. A espera só volta pela trava do diálogo.
   const esperarChecagem = async (ms) => {
