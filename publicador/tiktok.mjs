@@ -11,7 +11,7 @@ import { args, porta as qualPorta, conectar, esperar, sessaoDoTikTok } from './c
 import { agendarPorCampos, dataIso, ehDataIso, ehHora, valoresDosCampos } from './agenda-campos.mjs';
 import { capaSemTravar } from './capa.mjs';
 import { CHECAGEM_PULADA, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, chaveLigada, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, erroDaChecagem, esperaAChecagem, fimDoPrazo, marcarChaveDaChecagem, passoDaChave, sondarChaves, textoDaChave } from './checagem.mjs';
-import { estadoNaLista, lerLinhaDoPost, resultadoDaLista } from './lista.mjs';
+import { estadoNaLista, exigenciasDaLinha, lerLinhaDoPost, procurarRolando, resultadoDaLista } from './lista.mjs';
 
 const { flags, resto } = args();
 const prazo = fimDoPrazo(); // o fim da rodada, quando o operário da Naper o manda (NAPER_FIM_EM); sozinho, sem prazo
@@ -429,30 +429,56 @@ try {
 
   // 8) Só vale como postado quando aparece na lista.
   await esperar(7000);
-  let corpo = await page.locator('body').innerText().catch(() => '');
-  r.naLista = corpo.includes(c.legenda.slice(0, 40));
-  // A lista vem ordenada pela data (os agendados mais distantes em cima) e a busca dela demora a incluir um post novo:
-  // procura pela busca da própria lista, com palavras inteiras; se não achar, espera, recarrega e procura de novo.
+  const trecho = c.legenda.slice(0, 40);
+  /*
+   * 🔴 A LINHA QUE CONTA, E ROLAR ATÉ ELA (05/12/2026, a conta 359). Os jobs 385 e 386 estavam agendados no TikTok, no horário certo,
+   * e o kit respondeu "voltou para a lista mas ainda não vi o post nela": com ~50 agendados a lista carrega aos poucos e começa pelos
+   * mais DISTANTES, então o post de hoje não estava no texto da página na primeira leitura (4 rolagens para aparecer, na lista real).
+   * A busca do Studio, que era o plano B, demora a indexar post novo — os dois caminhos falhavam juntos, o rascunho ficava 24 h
+   * bloqueado como incerto e a creator era mandada conferir um post que estava lá.
+   *
+   * Rolar, porém, alcança posts VELHOS: num agendamento, a linha publicada de um post antigo com a mesma legenda faria o resultado
+   * virar "postado … já publicado" com `ok: true` — o job feito sem o post existir. Por isso a conferência exige a LINHA do post
+   * pedido (`exigenciasDaLinha`): o dia, a hora e o fuso do agendamento, ou a data de hoje em "postar agora". Linha que não serve =
+   * não achou: segue para a busca e, no fim, o servidor espera a conferência da T-135 — nunca dá `ok`.
+   */
+  const emBrasilia = new Date(Date.now() - 3 * 3_600_000);
+  const exigencias = exigenciasDaLinha({ agendar, alvo, hoje: { mes: emBrasilia.getUTCMonth() + 1, dia: emBrasilia.getUTCDate() } });
+  const conferirNaLista = async (onde, maxRolagens = 25) => {
+    if (r.naLista) return true;
+    const rol = await page.evaluate(procurarRolando, { trecho, ...exigencias, maxRolagens, pausaMs: 1200 }).catch(() => null);
+    r.rolagens = (r.rolagens || 0) + ((rol && rol.rolagens) || 0);
+    if (rol && rol.achou) { r.naLista = true; r.linhaNaLista = rol.linha; r.conferido = `${onde}, ${r.rolagens} rolagens`; }
+    const comoFoi = !rol ? 'não deu para procurar'
+      : rol.achou ? 'achei o post'
+      : rol.candidatas > 0 ? `achei ${rol.candidatas} com a mesma legenda, nenhuma é a deste post`
+      : rol.fim ? 'cheguei ao fim sem achar' : `não achei (${rol.motivo || 'ainda carregando'})`;
+    log(`conferência na lista (${onde}): ${rol ? rol.rolagens : 0} rolagens, ${comoFoi}`);
+    return !!(rol && rol.achou);
+  };
+  await conferirNaLista('depois do post');
+  // A busca da própria lista, com palavras inteiras; se não achar, espera, recarrega, rola de novo e procura de novo.
   const palavras = c.legenda.replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter((w) => w.length > 2);
   const buscas = [palavras.slice(0, 4).join(' '), palavras.slice(3, 7).join(' ')].filter(Boolean); // a busca às vezes falha com acento
   for (let rodada = 1; rodada <= 3 && !r.naLista; rodada++) {
-    if (rodada > 1) { await esperar(45000); await page.goto('https://www.tiktok.com/tiktokstudio/content?lang=en', { waitUntil: 'domcontentloaded' }).catch(() => {}); await esperar(7000); }
+    if (rodada > 1) {
+      await esperar(45000); await page.goto('https://www.tiktok.com/tiktokstudio/content?lang=en', { waitUntil: 'domcontentloaded' }).catch(() => {}); await esperar(7000);
+      if (await conferirNaLista(`rodada ${rodada}`)) break;
+    }
     const busca = page.getByPlaceholder(/Search for post description|Pesquisar/i).first();
     if (!(await busca.isVisible().catch(() => false))) continue;
     for (const q of buscas) {
       if (r.naLista) break;
       await busca.click(); await page.keyboard.press('Control+A'); await page.keyboard.press('Backspace');
       await busca.type(q, { delay: 20 }); await page.keyboard.press('Enter'); await esperar(5000);
-      corpo = await page.locator('body').innerText().catch(() => '');
-      // Trecho longo: um post antigo com o mesmo começo de legenda não pode contar como este.
-      r.naLista = corpo.includes(c.legenda.slice(0, 40));
-      r.conferidoPelaBusca = q + ' (rodada ' + rodada + ')';
+      // A lista filtrada é curta, mas a mesma régua vale: só a linha DESTE post conta.
+      await conferirNaLista(`busca "${q}" (rodada ${rodada})`, 2);
     }
   }
   log(r.naLista ? 'etapa: conferido na lista' : 'etapa: não apareceu na lista');
   // O estado REAL na lista (`lista.mjs`): agendado = data futura com "(GMT-3)"; publicado = sem o fuso, com as views. Sem ler, fica a intenção, como antes.
   if (r.naLista) {
-    r.linhaNaLista = await page.evaluate(lerLinhaDoPost, c.legenda.slice(0, 40)).catch(() => null);
+    if (!r.linhaNaLista) r.linhaNaLista = await page.evaluate(lerLinhaDoPost, trecho).catch(() => null);
     r.estadoNaLista = estadoNaLista(r.linhaNaLista);
     log(`estado na lista: ${r.estadoNaLista ?? 'não lido'}`);
   }

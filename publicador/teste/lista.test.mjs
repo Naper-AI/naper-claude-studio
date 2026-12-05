@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { estadoNaLista, lerLinhaDoPost, resultadoDaLista } from '../lista.mjs';
+import { diaEMes, estadoNaLista, exigenciasDaLinha, horaDaLista, lerLinhaDoPost, procurarRolando, resultadoDaLista } from '../lista.mjs';
 
 // As linhas como a 7b as leu na lista do Studio do p22, em 05/12/2026 (sem a legenda).
 const AGENDADO = 'Dec 5, 8:00 AM (GMT-3) Sao Paulo 0 views';
@@ -70,4 +70,235 @@ test('uma legenda que fala em "views" não se lê como publicada: a data e as vi
 test('a leitura da linha sobrevive à serialização do page.evaluate (nenhum nome de fora)', () => {
   const refeita = new Function(`return (${lerLinhaDoPost.toString()})`)();
   assert.equal(estadoNaLista(refeita('Mochila de viagem', listaFalsa([['Mochila de viagem', PUBLICADO]]))), 'publicado');
+});
+
+// ── ROLAR A LISTA ATÉ ACHAR (05/12/2026, a conta 359) ────────────────────────────────────────────────────────────────
+//
+// 🔴 De onde isto veio: os jobs 385 e 386 da conta 359 ESTAVAM agendados no TikTok, no horário certo e sem duplicata — e o
+// kit respondeu "voltou para a lista mas ainda não vi o post nela". Com ~50 agendados, a lista do Studio carrega aos poucos
+// e mostra primeiro os mais DISTANTES: o post de hoje só aparece depois de rolar (a leitura da 78 precisou de 4 rolagens).
+
+/**
+ * Uma linha como o Studio a gera: cada célula num `div`, então o `textContent` sai COLADO ("…carrinhoDec 5") e só o
+ * `innerText` separa as células. Foi isto que a revisão da c3 mostrou no Chrome de verdade (casos 7 e 8).
+ */
+const noDaLinha = (legenda, info) => ({
+  tagName: 'DIV',
+  textContent: `00:21${legenda}${info}Everyone00`,
+  innerText: `00:21\n${legenda}\n${info}\nEveryone\n0\n0`,
+});
+/**
+ * A lista do Studio com muitos agendados: os itens chegam `porPagina` a cada rolagem (é a carga preguiçosa) e os mais
+ * distantes vêm primeiro — o post pedido é o ÚLTIMO. `scrollTo` é o que faz a página carregar a leva seguinte.
+ * O `querySelectorAll` devolve o CONTÊINER com todas as linhas e um `<script>`, como numa página de verdade: a linha
+ * escolhida tem de ser a do post, nunca o contêiner nem o script.
+ */
+function listaQueCarregaAosPoucos(itens, porPagina = 10) {
+  let carregados = porPagina;
+  const linhas = () => itens.slice(0, carregados).map(([legenda, info]) => noDaLinha(legenda, info));
+  const janela = {
+    rolagens: 0,
+    document: {
+      body: { get innerText() { return linhas().map((n) => n.innerText).join('\n'); } },
+      documentElement: { get scrollHeight() { return carregados * 120; } },
+      querySelectorAll: (sel) => {
+        if (sel !== 'body *') throw new Error(`seletor não previsto: ${sel}`);
+        const l = linhas();
+        return [
+          // O script da página (o `innerText` de um elemento escondido devolve o código): tem de ser pulado pelo nome da etiqueta.
+          { tagName: 'SCRIPT', textContent: `var linhas = ${JSON.stringify(itens)}`, innerText: `var linhas = ${JSON.stringify(itens)}` },
+          { tagName: 'DIV', textContent: l.map((n) => n.textContent).join(''), innerText: l.map((n) => n.innerText).join('\n') }, // o contêiner
+          ...l,
+        ];
+      },
+    },
+    scrollTo() { janela.rolagens += 1; carregados = Math.min(itens.length, carregados + porPagina); },
+  };
+  return janela;
+}
+
+const DE_HOJE = 'Baby doll com renda bicolor para o verão';
+const TRECHO = DE_HOJE.slice(0, 40);
+const ALVO = { mes: 12, dia: 5, hh: '18', mm: '00' };
+const AGENDADO_DO_ALVO = 'Dec 5, 6:00 PM (GMT-3) Sao Paulo 0 views';
+const EXIGENCIAS = exigenciasDaLinha({ agendar: true, alvo: ALVO });
+/** 49 agendados distantes e, no fim, o post pedido. */
+const CINQUENTA = (ultimo) => [
+  ...Array.from({ length: 49 }, (_, i) => [`Agendado distante nº ${i + 1} #moda`, `Dec ${9 + (i % 2)}, 9:00 AM (GMT-3) Sao Paulo 0 views`]),
+  ultimo,
+];
+
+test('🔑 a lista que carrega aos poucos: ler o texto da página SEM rolar não acha o post de hoje (é o defeito dos jobs 385 e 386)', () => {
+  const janela = listaQueCarregaAosPoucos(CINQUENTA([DE_HOJE, AGENDADO_DO_ALVO]));
+  // Exatamente o que o kit fazia: uma leitura do texto, sem rolar.
+  assert.equal(janela.document.body.innerText.includes(TRECHO), false);
+});
+
+test('🔑 rolando, o post pedido é achado — com a linha dele, o estado certo e o número de rolagens', async () => {
+  const janela = listaQueCarregaAosPoucos(CINQUENTA([DE_HOJE, AGENDADO_DO_ALVO]));
+  const r = await procurarRolando({ trecho: TRECHO, ...EXIGENCIAS, pausaMs: 0, amb: janela });
+  assert.equal(r.achou, true);
+  // 50 itens em levas de 10: a 1ª leva já está na tela, então 4 rolagens bastam (o que a leitura da lista real mostrou).
+  assert.deepEqual([r.rolagens, janela.rolagens], [4, 4]);
+  // A linha devolvida é a do POST (lida com separação, pelo `innerText`), não o contêiner com a lista toda — e o estado sai dela.
+  assert.equal(r.linha, `00:21 ${DE_HOJE} ${AGENDADO_DO_ALVO} Everyone 0 0`);
+  assert.equal(estadoNaLista(r.linha), 'agendado');
+});
+
+test('🔴 um post VELHO com os mesmos 40 caracteres de legenda NÃO conta: sem o agendado novo, não dá ok', async () => {
+  // O risco que a rolagem criou: o mesmo produto, postado semanas antes, 120 itens abaixo.
+  const velho = [DE_HOJE + ' (o de novembro)', 'Nov 18, 7:00 PM 2.1K views'];
+  const semONovo = listaQueCarregaAosPoucos(CINQUENTA(velho));
+  const r1 = await procurarRolando({ trecho: TRECHO, ...EXIGENCIAS, pausaMs: 0, amb: semONovo });
+  assert.equal(r1.achou, false);
+  assert.equal(r1.linha, null);
+  assert.equal(r1.candidatas, 1); // achou a linha do velho, e ela não serve
+  assert.equal(r1.fim, true);
+  // Com o novo na lista, é o NOVO que vale (e o velho não atrapalha).
+  const comONovo = listaQueCarregaAosPoucos([...CINQUENTA(velho), [DE_HOJE, AGENDADO_DO_ALVO]]);
+  const r2 = await procurarRolando({ trecho: TRECHO, ...EXIGENCIAS, pausaMs: 0, amb: comONovo });
+  assert.deepEqual([r2.achou, estadoNaLista(r2.linha)], [true, 'agendado']);
+});
+
+// Os oito casos que a c3 rodou no Chrome de verdade (05/12/2026), aqui como teste rápido. Os 4, 5, 6, 7 e 8 reprovavam
+// o `7b88edc`: os três primeiros por comparar substring sem fronteira, e os dois últimos porque o `textContent` cola as
+// células — a linha do post não virava candidata e um CONTÊINER passava por linha.
+test('🔴 c3/4: alvo 01/12 10:00 e só existe o MESMO post agendado em 15/12 10:00 → não pode achar ("dec 1" não é "dec 15")', async () => {
+  const ag1 = exigenciasDaLinha({ agendar: true, alvo: { mes: 12, dia: 1, hh: '10', mm: '00' } });
+  const janela = listaQueCarregaAosPoucos([[DE_HOJE, 'Dec 15, 10:00 AM (GMT-3) Sao Paulo 0 views']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, ...ag1, pausaMs: 0, amb: janela })).achou, false);
+});
+
+test('🔴 c3/5: alvo 13:00 (1:00 PM) e só existe o MESMO post às 23:00 (11:00 PM) → não pode achar', async () => {
+  const ag13 = exigenciasDaLinha({ agendar: true, alvo: { mes: 12, dia: 7, hh: '13', mm: '00' } });
+  const janela = listaQueCarregaAosPoucos([[DE_HOJE, 'Dec 7, 11:00 PM (GMT-3) Sao Paulo 0 views']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, ...ag13, pausaMs: 0, amb: janela })).achou, false);
+});
+
+test('🔴 c3/6: postar agora em 01/12 e só existe o MESMO post publicado em 12/12/2025 → não pode achar (o ano explícito recusa)', async () => {
+  const agora1 = exigenciasDaLinha({ agendar: false, hoje: { mes: 12, dia: 1 } });
+  const janela = listaQueCarregaAosPoucos([[DE_HOJE, 'Dec 12, 2025, 9:00 AM 3K views']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, ...agora1, pausaMs: 0, amb: janela })).achou, false);
+});
+
+test('🔑 c3/7: postar agora, o post PUBLICADO de hoje entre agendados → acha a linha DELE (as células vêm coladas no textContent)', async () => {
+  const agora5 = exigenciasDaLinha({ agendar: false, hoje: { mes: 12, dia: 5 } });
+  const janela = listaQueCarregaAosPoucos([
+    ...Array.from({ length: 8 }, (_, i) => [`Agendado nº ${i + 1} #moda`, 'Dec 6, 10:00 AM (GMT-3) Sao Paulo 0 views']),
+    [DE_HOJE, 'Dec 5, 1:00 AM 7 views'],
+    ['Outro de ontem', 'Dec 4, 2:00 PM 81 views'],
+  ]);
+  const r = await procurarRolando({ trecho: TRECHO, ...agora5, pausaMs: 0, amb: janela });
+  assert.equal(r.achou, true);
+  assert.match(r.linha, /Dec 5, 1:00 AM/);
+  assert.equal(estadoNaLista(r.linha), 'publicado');
+  assert.ok(r.linha.length < 200, `a linha devolvida tem de ser a do post, não um contêiner (tam=${r.linha.length})`);
+});
+
+test('🔴 c3/8: o agendado novo AUSENTE, o velho com a mesma legenda e OUTRO post no mesmo dia e hora → não pode achar', async () => {
+  const janela = listaQueCarregaAosPoucos([
+    ['Outro produto, outra legenda #moda', 'Dec 5, 6:00 PM (GMT-3) Sao Paulo 0 views'], // o dia e a hora do alvo, legenda diferente
+    ...Array.from({ length: 4 }, (_, i) => [`Agendado nº ${i + 1} #moda`, 'Dec 9, 10:00 AM (GMT-3) Sao Paulo 0 views']),
+    [DE_HOJE, 'Nov 20, 3:28 PM 1.2K views'], // o velho, com a mesma legenda
+  ]);
+  const r = await procurarRolando({ trecho: TRECHO, ...EXIGENCIAS, pausaMs: 0, amb: janela });
+  assert.equal(r.achou, false);
+  assert.equal(r.linha, null);
+});
+
+test('🔴 o agendado em OUTRO horário não conta (nem o publicado no horário pedido, sem o fuso)', async () => {
+  const outraHora = listaQueCarregaAosPoucos([[DE_HOJE, 'Dec 5, 9:00 PM (GMT-3) Sao Paulo 0 views']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, ...EXIGENCIAS, pausaMs: 0, amb: outraHora })).achou, false);
+  const outroDia = listaQueCarregaAosPoucos([[DE_HOJE, 'Dec 6, 6:00 PM (GMT-3) Sao Paulo 0 views']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, ...EXIGENCIAS, pausaMs: 0, amb: outroDia })).achou, false);
+  const publicado = listaQueCarregaAosPoucos([[DE_HOJE, 'Dec 5, 6:00 PM 12 views']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, ...EXIGENCIAS, pausaMs: 0, amb: publicado })).achou, false);
+});
+
+test('a lista em português, e o zero à frente, contam igual (a comparação é normalizada)', async () => {
+  for (const info of ['5 de dez., 18:00 (GMT-3) São Paulo 0 visualizações', 'Dec 05, 6:00 PM (GMT-3) Sao Paulo 0 views']) {
+    const janela = listaQueCarregaAosPoucos([[DE_HOJE, info]]);
+    assert.equal((await procurarRolando({ trecho: TRECHO, ...EXIGENCIAS, pausaMs: 0, amb: janela })).achou, true, info);
+  }
+});
+
+test('em "postar agora", vale a linha de HOJE — a do mês passado, não', async () => {
+  const hoje = exigenciasDaLinha({ agendar: false, hoje: { mes: 12, dia: 5 } });
+  const doDia = listaQueCarregaAosPoucos([[DE_HOJE, 'Dec 5, 2:00 PM 3 views']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, ...hoje, pausaMs: 0, amb: doDia })).achou, true);
+  const velho = listaQueCarregaAosPoucos([[DE_HOJE, 'Nov 18, 7:00 PM 2.1K views']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, ...hoje, pausaMs: 0, amb: velho })).achou, false);
+});
+
+test('as exigências em si: dia e mês nos dois idiomas, hora em 12 e 24 horas, e o fuso só no agendamento', () => {
+  assert.deepEqual(diaEMes({ mes: 12, dia: 5 }), ['Dec 5', 'Dec 05', '5 de dez', '05 de dez']);
+  assert.deepEqual(horaDaLista('18', '00'), ['6:00 PM', '18:00']);
+  assert.deepEqual(horaDaLista('00', '30'), ['12:30 AM', '00:30']);
+  assert.deepEqual(horaDaLista('12', '05'), ['12:05 PM', '12:05']);
+  assert.deepEqual(diaEMes({ mes: 13, dia: 5 }), []);
+  assert.deepEqual(horaDaLista('24', '00'), []);
+  assert.deepEqual(EXIGENCIAS.exigir[2], ['(GMT']);
+  assert.deepEqual(exigenciasDaLinha({ agendar: false, hoje: { mes: 1, dia: 9 } }).exigir, [['Jan 9', 'Jan 09', '9 de jan', '09 de jan']]);
+  // Sem data nenhuma (não deve acontecer): volta a valer só o trecho, como antes.
+  assert.deepEqual(exigenciasDaLinha({ agendar: true }), { exigir: [], proibir: [] });
+});
+
+test('o post que NÃO está na lista: rola até o fim e diz que chegou ao fim (nunca "achou" por desistência)', async () => {
+  const janela = listaQueCarregaAosPoucos(CINQUENTA(['Outro post, de outro dia', AGENDADO_DO_ALVO]));
+  const r = await procurarRolando({ trecho: TRECHO, ...EXIGENCIAS, pausaMs: 0, amb: janela });
+  assert.deepEqual([r.achou, r.fim, r.candidatas], [false, true, 0]);
+  // Chegou ao fim das 5 levas e parou: nunca fica rolando para sempre.
+  assert.ok(r.rolagens <= 7, `rolagens=${r.rolagens}`);
+});
+
+test('o post já visível não gasta rolagem nenhuma', async () => {
+  const janela = listaQueCarregaAosPoucos([[DE_HOJE, AGENDADO_DO_ALVO], ...CINQUENTA(['Outro', AGENDADO_DO_ALVO])]);
+  const r = await procurarRolando({ trecho: TRECHO, ...EXIGENCIAS, pausaMs: 0, amb: janela });
+  assert.deepEqual([r.achou, r.rolagens, janela.rolagens], [true, 0, 0]);
+});
+
+test('a lista que rola POR DENTRO (uma caixa com barra própria, não a janela) também é rolada', async () => {
+  const itens = CINQUENTA([DE_HOJE, AGENDADO_DO_ALVO]);
+  let carregados = 10;
+  const linhas = () => itens.slice(0, carregados).map(([legenda, info]) => ({ textContent: `${legenda} 00:15 ${info}` }));
+  const caixa = {
+    clientHeight: 800,
+    get scrollHeight() { return carregados * 120; },
+    set scrollTop(_v) { carregados = Math.min(itens.length, carregados + 10); },
+  };
+  const janela = {
+    document: {
+      body: { get innerText() { return linhas().map((n) => n.textContent).join('\n'); } },
+      documentElement: { scrollHeight: 800 }, // a página em si não rola
+      querySelectorAll: () => [caixa, ...linhas()],
+    },
+  }; // sem `scrollTo`: só a caixa rola
+  const r = await procurarRolando({ trecho: TRECHO, ...EXIGENCIAS, pausaMs: 0, amb: janela });
+  assert.deepEqual([r.achou, r.rolagens], [true, 4]);
+});
+
+test('o teto de rolagens segura uma lista infinita (sem travar o post)', async () => {
+  let n = 0;
+  const janela = {
+    document: {
+      body: { get innerText() { return `item ${n}`; } },
+      documentElement: { get scrollHeight() { return n * 120; } },
+      querySelectorAll: () => [{ textContent: `item ${n} Dec 9, 9:00 AM (GMT-3) Sao Paulo` }], // cresce sempre: nunca "fim"
+    },
+    scrollTo() { n += 1; },
+  };
+  const r = await procurarRolando({ trecho: TRECHO, ...EXIGENCIAS, pausaMs: 0, maxRolagens: 6, amb: janela });
+  assert.deepEqual([r.achou, r.rolagens, r.fim], [false, 6, false]);
+});
+
+test('o trecho vazio e a janela ausente não lançam (o kit segue para a busca)', async () => {
+  assert.equal((await procurarRolando({ trecho: '', amb: listaQueCarregaAosPoucos([['x', AGENDADO_DO_ALVO]]) })).achou, false);
+  assert.equal((await procurarRolando({ trecho: 'qualquer', amb: null })).achou, false);
+  assert.equal((await procurarRolando(undefined)).achou, false);
+});
+
+test('a rolagem sobrevive à serialização do page.evaluate (nenhum nome de fora)', async () => {
+  const refeita = new Function(`return (${procurarRolando.toString()})`)();
+  const janela = listaQueCarregaAosPoucos(CINQUENTA([DE_HOJE, AGENDADO_DO_ALVO]));
+  assert.equal((await refeita({ trecho: TRECHO, ...EXIGENCIAS, pausaMs: 0, amb: janela })).achou, true);
 });
