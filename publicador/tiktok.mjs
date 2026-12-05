@@ -12,6 +12,7 @@ import { agendarPorCampos, dataIso, ehDataIso, ehHora, valoresDosCampos } from '
 import { capaSemTravar } from './capa.mjs';
 import { CHECAGEM_PULADA, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, chaveLigada, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, erroDaChecagem, esperaAChecagem, fimDoPrazo, marcarChaveDaChecagem, passoDaChave, sondarChaves, textoDaChave } from './checagem.mjs';
 import { estadoNaLista, exigenciasDaLinha, lerLinhaDoPost, medidaDaLista, procurarRolando, resultadoDaLista } from './lista.mjs';
+import { ROTA_DO_POST, leituraDaRede } from './rede.mjs';
 
 const { flags, resto } = args();
 const prazo = fimDoPrazo(); // o fim da rodada, quando o operário da Naper o manda (NAPER_FIM_EM); sozinho, sem prazo
@@ -379,7 +380,15 @@ try {
     }
     if (T.checking.test(r.checagem)) continue;
     const __tetoAgendados = { v: false };
-    page.on('response', async (r) => { try { if (/\/project\/post\/v1\//.test(r.url()) && (await r.json())?.status_code === 3013021) __tetoAgendados.v = true; } catch {} });
+    // A resposta do POST do clique final (rede.mjs): a leitura da rede vai ao resultado, e o teto de agendados é o status_code 3013021 dela.
+    page.on('response', async (resp) => {
+      try {
+        if (!ROTA_DO_POST.test(resp.url())) return;
+        const l = leituraDaRede({ http: resp.status(), json: await resp.json().catch(() => null) });
+        Object.assign(r, l.campos);
+        if (l.teto) __tetoAgendados.v = true;
+      } catch {}
+    });
     clicou = true;
     await botao.click();
     for (let i = 0; i < 20; i++) {
