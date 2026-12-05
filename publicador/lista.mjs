@@ -68,8 +68,13 @@ export async function procurarRolando(p) {
   const proibidos = (Array.isArray(p && p.proibir) ? p.proibir : []).map(normal).filter(Boolean);
   /** Uma data da lista ("Dec 5", "5 de dez"), já normalizada. Com `g`: contar quantas tem na candidata é o que separa uma LINHA de um CONTÊINER. */
   const RX_DATA = /(?:^| )(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}(?= |$)|(?:^| )\d{1,2} de (?:jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)/g;
-  /** O ano explícito: o Studio só o escreve em post de outro ano, e o nosso está sempre a menos de 10 dias. */
-  const RX_ANO = /(?:^| )20\d\d(?= |$)/;
+  /**
+   * O ano na coluna. O Studio escreve o ano quando a data é de OUTRO ano ("Dec 12, 2025", "Jan 3, 2027") — e o nosso horizonte é de 10 dias, então a partir
+   * de ~22/12 o agendado de janeiro cai nesse caso (a revisão da c3, caso 15). Recusa o ano DIFERENTE do pedido; o do pedido passa.
+   */
+  const RX_ANO = /(?:^| )(20\d\d)(?= |$)/g;
+  const anoPedido = Number(p && p.ano) || null;
+  const temAnoDeOutro = (coluna) => (coluna.match(RX_ANO) || []).some((a) => Number(a.trim()) !== anoPedido);
   /** Comparação por PALAVRA INTEIRA: "dec 1" não casa com "dec 15", nem "1 00 pm" com "11 00 pm" (a revisão da c3, casos 4 e 5). */
   const temPalavra = (linha, x) => (' ' + linha + ' ').includes(' ' + x + ' ');
   const quantas = (linha, rx) => (linha.match(rx) || []).length;
@@ -97,7 +102,7 @@ export async function procurarRolando(p) {
   const aceita = (linha) => {
     if (!ehLinha(linha)) return false;
     const coluna = soAColuna(linha);
-    return !RX_ANO.test(coluna) && grupos.every((g) => g.some((x) => temPalavra(coluna, x))) && !proibidos.some((x) => temPalavra(coluna, x));
+    return !temAnoDeOutro(coluna) && grupos.every((g) => g.some((x) => temPalavra(coluna, x))) && !proibidos.some((x) => temPalavra(coluna, x));
   };
   /** Todos os elementos, UMA vez por rodada: a mesma leitura serve para achar as linhas e as caixas que rolam. */
   const todos = () => (d.querySelectorAll ? [...d.querySelectorAll('body *')] : []);
@@ -196,11 +201,19 @@ export function exigenciasDaLinha({ agendar, alvo, hoje }) {
      *    confirmado pelo post das 22:00 ("dec 7 10 00" dentro de "dec 7 10 00 pm"). Valia para 10:xx, 11:xx e 12:xx — o caso 12 dela, e um
      *    falso positivo, que é o lado que perde post. Com o fuso no fim, "dec 7 10 00 gmt" não casa com "dec 7 10 00 pm gmt".
      */
+    const ano = Number(alvo.ano) || null;
     const juntas = [];
-    for (const dia of datas) for (const hora of horas) juntas.push(`${dia} ${hora} (GMT`);
-    return { exigir: juntas.length > 0 ? [juntas, ['(GMT']] : [], proibir: [] };
+    for (const dia of datas) {
+      for (const hora of horas) {
+        juntas.push(`${dia} ${hora} (GMT`);
+        // A data de OUTRO ano vem com o ano no meio ("Jan 3, 2027, 10:00 AM (GMT-3)"): a partir de ~22/12, com o horizonte de 10 dias,
+        // é a forma de todo agendado de janeiro (a revisão da c3, caso 15).
+        if (ano) juntas.push(`${dia}, ${ano} ${hora} (GMT`);
+      }
+    }
+    return { exigir: juntas.length > 0 ? [juntas, ['(GMT']] : [], proibir: [], ...(ano ? { ano } : {}) };
   }
-  if (!agendar && hoje) return { exigir: [diaEMes(hoje)], proibir: [] };
+  if (!agendar && hoje) return { exigir: [diaEMes(hoje)], proibir: [], ...(Number(hoje.ano) ? { ano: Number(hoje.ano) } : {}) };
   return { exigir: [], proibir: [] }; // sem data: só o trecho, como antes (não deve acontecer)
 }
 

@@ -119,7 +119,7 @@ function listaQueCarregaAosPoucos(itens, porPagina = 10) {
 
 const DE_HOJE = 'Baby doll com renda bicolor para o verão';
 const TRECHO = DE_HOJE.slice(0, 40);
-const ALVO = { mes: 12, dia: 5, hh: '18', mm: '00' };
+const ALVO = { ano: 2026, mes: 12, dia: 5, hh: '18', mm: '00' };
 const AGENDADO_DO_ALVO = 'Dec 5, 6:00 PM (GMT-3) Sao Paulo 0 views';
 const EXIGENCIAS = exigenciasDaLinha({ agendar: true, alvo: ALVO });
 /** 49 agendados distantes e, no fim, o post pedido. */
@@ -240,7 +240,10 @@ test('as exigências em si: a data E a hora juntas (nos dois idiomas), o fuso s�
   // A data, a hora e o FUSO vão juntos: a duração da capa não passa por horário, e a hora de 24 h não casa com o começo da de 12 h.
   assert.ok(EXIGENCIAS.exigir[0].includes('Dec 5 6:00 PM (GMT'), JSON.stringify(EXIGENCIAS.exigir[0]));
   assert.ok(EXIGENCIAS.exigir[0].includes('5 de dez 18:00 (GMT'), JSON.stringify(EXIGENCIAS.exigir[0]));
-  assert.equal(EXIGENCIAS.exigir[0].length, 8);
+  // 4 formas de data × 2 de hora, cada uma com e sem o ano no meio (a data de outro ano traz o ano).
+  assert.equal(EXIGENCIAS.exigir[0].length, 16);
+  assert.ok(EXIGENCIAS.exigir[0].includes('Dec 5, 2026 6:00 PM (GMT'), JSON.stringify(EXIGENCIAS.exigir[0]));
+  assert.equal(EXIGENCIAS.ano, 2026);
   assert.deepEqual(EXIGENCIAS.exigir[1], ['(GMT']);
   assert.deepEqual(exigenciasDaLinha({ agendar: false, hoje: { mes: 1, dia: 9 } }).exigir, [['Jan 9', 'Jan 09', '9 de jan', '09 de jan']]);
   // Sem data nenhuma (não deve acontecer): volta a valer só o trecho, como antes.
@@ -315,6 +318,22 @@ test('🔴 c3/12b: alvo 11:30 AM e só existe às 11:30 PM → não acha; e o me
   assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag12, pausaMs: 0, amb: meiaNoite })).achou, false);
   const meioDia = listaQueCarregaAosPoucos([[DE_HOJE, 'Dec 7, 12:00 PM (GMT-3) Sao Paulo 0 views']]);
   assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag12, pausaMs: 0, amb: meioDia })).achou, true);
+});
+
+test('🔑 c3/15: o agendado de janeiro de 2027 (a lista escreve o ano) é achado — e o de outro ano, não', async () => {
+  // Com o horizonte de 10 dias do TikTok, a partir de ~22/12 todo agendado de janeiro cai na forma com ano.
+  const ag2027 = exigenciasDaLinha({ agendar: true, alvo: { ano: 2027, mes: 1, dia: 3, hh: '10', mm: '00' } });
+  const comAno = listaQueCarregaAosPoucos([[DE_HOJE, 'Jan 3, 2027, 10:00 AM (GMT-3) Sao Paulo 0 views']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag2027, pausaMs: 0, amb: comAno })).achou, true);
+  // E se o Studio NÃO escrever o ano nas datas futuras, a forma sem ano continua valendo.
+  const semAno = listaQueCarregaAosPoucos([[DE_HOJE, 'Jan 3, 10:00 AM (GMT-3) Sao Paulo 0 views']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag2027, pausaMs: 0, amb: semAno })).achou, true);
+  // O ano ERRADO segue recusado: o mesmo dia e hora, em 2028.
+  const outroAno = listaQueCarregaAosPoucos([[DE_HOJE, 'Jan 3, 2028, 10:00 AM (GMT-3) Sao Paulo 0 views']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag2027, pausaMs: 0, amb: outroAno })).achou, false);
+  // E em português.
+  const pt = listaQueCarregaAosPoucos([[DE_HOJE, '3 de jan., 2027, 10:00 (GMT-3) São Paulo 0 visualizações']]);
+  assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag2027, pausaMs: 0, amb: pt })).achou, true);
 });
 
 test('o estado da linha publicada sai sem a palavra "views" (a lista põe o número e o cabeçalho diz a coluna)', () => {
