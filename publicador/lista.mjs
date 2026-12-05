@@ -155,30 +155,68 @@ export async function procurarRolando(p) {
   };
   const dormir = (ms) => new Promise((pronto) => setTimeout(pronto, ms));
   /**
-   * `datas` (05/12/2026, o job 406 da conta 359): quantas datas o TEXTO da página mostra. É o que separa "a lista não carregou" de
-   * "o post não está nela": no 406 o kit rolou 25 vezes com `datas: 0` — a lista do Studio não trouxe uma linha de post —, e a busca
-   * do operário achou o post 90 s depois. Uma leitura e uma regex: o custo é de nada e a resposta chega ao banco.
+   * 🔴 ROLAR AOS POUCOS, E NUNCA SALTAR PARA O FIM (05/12/2026, os jobs 390 e 391 da conta 359).
+   *
+   * A lista do Studio é **virtualizada**: a caixa tem a altura de todas as linhas (~10.000 px numa conta com 50 agendados), mas só umas 10
+   * ficam MONTADAS no DOM por vez — o resto é reciclado conforme a rolagem anda. O `datas` provou isso no primeiro dia em que foi ao banco:
+   * 8 e 11 linhas depois de **25 rolagens**. Saltar para o fundo (`scrollTop = scrollHeight`) montava 25 vezes a MESMA janela de linhas, e o
+   * post agendado para dali a 3 dias — que fica no MEIO da lista — nunca aparecia. Quem achava era a busca, nos dois casos.
+   *
+   * Agora o passo é um pouco MENOR que a altura visível, para a linha da borda nunca passar sem ser lida, e a conferência roda a cada passo.
    */
+  const FATIA_DO_PASSO = 0.8;
+  const passoDe = (altura) => Math.max(80, Math.floor((Number(altura) || 600) * FATIA_DO_PASSO));
+  /** Um passo em cada alvo que rola (a janela e as caixas de dentro). `true` = algum deles ANDOU de verdade. */
+  const rolarUmPasso = (nos) => {
+    let andou = false;
+    for (const n of caixasQueRolam(nos)) {
+      const antes = Number(n.scrollTop) || 0;
+      n.scrollTop = antes + passoDe(n.clientHeight);
+      if ((Number(n.scrollTop) || 0) > antes) andou = true;
+    }
+    const alturaDaJanela = janela.innerHeight || (d.documentElement && d.documentElement.clientHeight) || 600;
+    const antes = Number(janela.scrollY || janela.pageYOffset) || 0;
+    if (janela.scrollBy) janela.scrollBy(0, passoDe(alturaDaJanela));
+    else if (janela.scrollTo) janela.scrollTo(0, antes + passoDe(alturaDaJanela));
+    if ((Number(janela.scrollY || janela.pageYOffset) || 0) > antes) andou = true;
+    return andou;
+  };
+  /**
+   * `datas` (o job 406): quantas datas o TEXTO da página mostra. É o que separa "a lista não carregou" de "o post não está nela" — no 406
+   * foram 25 rolagens com `datas: 0`. É o MAIOR visto nas rodadas: numa lista virtualizada, a última leitura é só a janela do fundo.
+   */
+  let maisDatas = 0;
+  const contarDatas = () => { maisDatas = Math.max(maisDatas, quantas(normal(texto()), RX_DATA)); return maisDatas; };
+  /**
+   * `candidatas` é o MAIOR dos passos, pelo mesmo motivo do `datas` (a revisão da c3): na lista virtualizada, a linha com a mesma legenda que a
+   * régua VIU e RECUSOU costuma estar numa janela que já saiu do DOM — contada só no último passo, ela sairia 0, e é justo esse o sinal de
+   * "a régua recusou o que viu".
+   */
+  let maisCandidatas = 0;
+  const contarCandidatas = (achada) => { maisCandidatas = Math.max(maisCandidatas, (achada && achada.candidatas) || 0); return maisCandidatas; };
   const resposta = (achada, rolagens, fim, motivo) => ({
-    achou: !!(achada && achada.cru), linha: (achada && achada.cru) || null, candidatas: (achada && achada.candidatas) || 0,
-    datas: quantas(normal(texto()), RX_DATA), rolagens, fim, ...(motivo ? { motivo } : {}),
+    achou: !!(achada && achada.cru), linha: (achada && achada.cru) || null, candidatas: contarCandidatas(achada),
+    datas: contarDatas(), rolagens, fim, ...(motivo ? { motivo } : {}),
   });
   let rolagens = 0;
-  let semCrescer = 0;
+  let semMudar = 0;
   for (;;) {
     let nos = todos();
+    contarDatas();
     const achada = aLinha(nos);
+    contarCandidatas(achada);
     if (achada && achada.cru) return resposta(achada, rolagens, false);
     if (rolagens >= max) return resposta(achada, rolagens, false, 'teto de rolagens');
     const antes = tamanho(nos);
-    if (janela.scrollTo) janela.scrollTo(0, (d.documentElement && d.documentElement.scrollHeight) || 1e7);
-    for (const n of caixasQueRolam(nos)) n.scrollTop = n.scrollHeight;
+    const andou = rolarUmPasso(nos);
     rolagens += 1;
     await dormir(pausa);
-    // A leva seguinte pode demorar mais que a pausa: só DUAS rodadas sem crescer nada é o fim da lista.
+    // O FIM da lista: nenhum alvo andou E o conteúdo não mudou, duas rodadas seguidas. Só "o texto não cresceu" não serve numa lista
+    // virtualizada (as linhas são recicladas a cada passo, então o texto muda sempre) nem na que carrega aos poucos (a leva seguinte
+    // pode demorar mais que a pausa).
     nos = todos();
-    semCrescer = tamanho(nos) === antes ? semCrescer + 1 : 0;
-    if (semCrescer >= 2) return resposta(aLinha(nos), rolagens, true);
+    semMudar = !andou && tamanho(nos) === antes ? semMudar + 1 : 0;
+    if (semMudar >= 2) return resposta(aLinha(nos), rolagens, true);
   }
 }
 

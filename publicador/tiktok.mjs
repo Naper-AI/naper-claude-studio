@@ -466,24 +466,38 @@ try {
     log(`conferência na lista (${onde}): ${rol ? rol.rolagens : 0} rolagens, ${comoFoi}`);
     return !!(rol && rol.achou);
   };
-  await conferirNaLista('depois do post');
-  // A busca da própria lista, com palavras inteiras; se não achar, espera, recarrega, rola de novo e procura de novo.
+  /*
+   * A ORDEM É A DO MENOR TEMPO DE POD (05/12/2026, os jobs 390, 391, 406 e 407 da conta 359): a leitura curta, a BUSCA e só então a rolagem.
+   * O que o campo mostrou: nos quatro casos quem achou foi a busca, e no 390 e no 391 as 25 rolagens (~2 min de pod) não acharam nada, porque a
+   * lista é virtualizada e o salto ao fundo pulava o meio. Rolar continua sendo o caminho do agendado que está no meio da lista — mas depois.
+   * A régua da linha é a mesma nos três caminhos: só a linha DESTE post conta, então mudar a ordem não cria falso positivo.
+   */
   const palavras = c.legenda.replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter((w) => w.length > 2);
   const buscas = [palavras.slice(0, 4).join(' '), palavras.slice(3, 7).join(' ')].filter(Boolean); // a busca às vezes falha com acento
   for (let rodada = 1; rodada <= 3 && !r.naLista; rodada++) {
     if (rodada > 1) {
       await esperar(45000); await page.goto('https://www.tiktok.com/tiktokstudio/content?lang=en', { waitUntil: 'domcontentloaded' }).catch(() => {}); await esperar(7000);
-      if (await conferirNaLista(`rodada ${rodada}`)) break;
     }
+    // 1. A lista como está, sem rolar: o post de "postar agora" costuma estar no topo, e isso custa uma leitura.
+    if (await conferirNaLista(`lista, rodada ${rodada}`, 0)) break;
+    // 2. A busca do Studio.
     const busca = page.getByPlaceholder(/Search for post description|Pesquisar/i).first();
-    if (!(await busca.isVisible().catch(() => false))) continue;
-    for (const q of buscas) {
+    const temBusca = await busca.isVisible().catch(() => false);
+    if (temBusca) {
+      const limpar = async () => { await busca.click(); await page.keyboard.press('Control+A'); await page.keyboard.press('Backspace'); };
+      for (const q of buscas) {
+        if (r.naLista) break;
+        await limpar();
+        await busca.type(q, { delay: 20 }); await page.keyboard.press('Enter'); await esperar(5000);
+        // `daBusca`: a página filtrada não sobrescreve a medida da LISTA (ver `medidaDaLista`).
+        await conferirNaLista(`busca "${q}" (rodada ${rodada})`, 2, true);
+      }
       if (r.naLista) break;
-      await busca.click(); await page.keyboard.press('Control+A'); await page.keyboard.press('Backspace');
-      await busca.type(q, { delay: 20 }); await page.keyboard.press('Enter'); await esperar(5000);
-      // A lista filtrada é curta, mas a mesma régua vale: só a linha DESTE post conta. `daBusca`: a medida da lista não é sobrescrita pela da página filtrada.
-      await conferirNaLista(`busca "${q}" (rodada ${rodada})`, 2, true);
+      // 🪤 Limpar a busca ANTES de rolar: a lista filtrada não é a lista, e rolar nela não acha nada.
+      await limpar(); await page.keyboard.press('Enter'); await esperar(4000);
     }
+    // 3. A rolagem em passos: o caminho do agendado que está no MEIO da lista.
+    if (await conferirNaLista(`rolando, rodada ${rodada}`, 25)) break;
   }
   log(r.naLista ? 'etapa: conferido na lista' : 'etapa: não apareceu na lista');
   // O estado REAL na lista (`lista.mjs`): agendado = data futura com "(GMT-3)"; publicado = sem o fuso, com as views. Sem ler, fica a intenção, como antes.

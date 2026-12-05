@@ -336,6 +336,77 @@ test('🔑 c3/15: o agendado de janeiro de 2027 (a lista escreve o ano) é achad
   assert.equal((await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...ag2027, pausaMs: 0, amb: pt })).achou, true);
 });
 
+/**
+ * A LISTA VIRTUALIZADA do TikTok Studio (05/12/2026, os jobs 390 e 391 da conta 359). A caixa tem a altura de todas as linhas
+ * (~10.000 px), mas só umas 10 ficam MONTADAS no DOM por vez, pela posição da rolagem — o resto é reciclado. Foi o que o
+ * `datas` provou: 8 e 11 depois de 25 rolagens, numa conta com ~50 agendados.
+ * O `scrollTop` é limitado como num navegador de verdade (nunca passa de `scrollHeight - clientHeight`).
+ */
+function listaVirtualizada(itens, { visiveis = 10, alturaItem = 120 } = {}) {
+  const altura = visiveis * 59; // ~590 px visíveis, o que a c3 mediu na tela do pod
+  let posicao = 0;
+  const montadas = () => {
+    const primeiro = Math.floor(posicao / alturaItem);
+    return itens.slice(primeiro, primeiro + visiveis).map(([legenda, info]) => noDaLinha(legenda, info));
+  };
+  const caixa = {
+    tagName: 'DIV',
+    clientHeight: altura,
+    textContent: '',
+    get scrollHeight() { return itens.length * alturaItem; },
+    get scrollTop() { return posicao; },
+    set scrollTop(v) { posicao = Math.max(0, Math.min(Number(v) || 0, itens.length * alturaItem - altura)); },
+  };
+  return {
+    passos: () => Math.round(posicao / altura),
+    /** A caixa chegou ao fundo (o navegador limita o `scrollTop` a `scrollHeight - clientHeight`). */
+    noFundo: () => posicao >= itens.length * alturaItem - altura,
+    document: {
+      body: { get innerText() { return montadas().map((n) => n.innerText).join('\n'); } },
+      documentElement: { scrollHeight: 800 }, // a página em si não rola: só a caixa
+      querySelectorAll: () => [caixa, ...montadas()],
+    },
+  };
+}
+
+/** 50 agendados; o post pedido está no MEIO (o 25º), que é onde o agendado de 08–09/12 cai. */
+const CINQUENTA_COM_O_ALVO_NO_MEIO = () => {
+  const itens = Array.from({ length: 50 }, (_, i) => [`Agendado distante nº ${i + 1} #moda`, `Dec ${8 + (i % 2)}, 9:00 AM (GMT-3) Sao Paulo 0 views`]);
+  itens[25] = [DE_HOJE, AGENDADO_DO_ALVO];
+  return itens;
+};
+
+test('🔴 c3/390: a lista VIRTUALIZADA com o alvo no MEIO — saltar para o fim nunca o monta; rolando aos poucos, acha', async () => {
+  const janela = listaVirtualizada(CINQUENTA_COM_O_ALVO_NO_MEIO());
+  const r = await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...EXIGENCIAS, pausaMs: 0, amb: janela });
+  assert.equal(r.achou, true, `não achou: rolagens=${r.rolagens} datas=${r.datas}`);
+  assert.match(r.linha, /Dec 5, 6:00 PM/);
+  // O passo é menor que a altura visível, então a janela de linhas ANDA: a rolagem não pode ter pulado o meio.
+  assert.ok(r.rolagens >= 3 && r.rolagens <= 25, `rolagens=${r.rolagens}`);
+});
+
+test('🔑 na lista virtualizada, `datas` mostra a janela montada (não zero) e o post ausente chega ao FIM', async () => {
+  // Sem o alvo: tem de rolar a lista inteira e dizer que chegou ao fim — com o salto ao fim, "o texto não cresceu" parava antes.
+  const semOAlvo = Array.from({ length: 50 }, (_, i) => [`Agendado distante nº ${i + 1} #moda`, 'Dec 9, 9:00 AM (GMT-3) Sao Paulo 0 views']);
+  const janela = listaVirtualizada(semOAlvo);
+  const r = await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...EXIGENCIAS, pausaMs: 0, maxRolagens: 40, amb: janela });
+  assert.deepEqual([r.achou, r.fim], [false, true]);
+  assert.ok(r.datas >= 8, `datas=${r.datas} (a janela montada tem ~10 linhas)`);
+  // Chegou ao FUNDO da caixa (6.000 px de altura, 590 visíveis, passos de ~470 px): a lista inteira passou pelo DOM.
+  assert.equal(janela.noFundo(), true, `parou em ${janela.passos()} passos, sem chegar ao fundo`);
+});
+
+test('🔑 c3/V4: na lista virtualizada, `candidatas` conta a linha que a régua VIU e RECUSOU, mesmo que a janela dela já tenha saído', async () => {
+  // Sem este ajuste (a revisão da c3), a conta era só da última janela montada: o sinal "a régua recusou o que viu" sumia.
+  const itens = Array.from({ length: 50 }, (_, i) => [`Agendado distante nº ${i + 1} #moda`, `Dec ${8 + (i % 2)}, 9:00 AM (GMT-3) Sao Paulo 0 views`]);
+  itens[12] = [DE_HOJE, 'Nov 20, 3:28 PM 1.2K views']; // o post VELHO com a mesma legenda, no meio
+  const janela = listaVirtualizada(itens);
+  const r = await procurarRolando({ trecho: TRECHO, legenda: DE_HOJE, ...EXIGENCIAS, pausaMs: 0, maxRolagens: 40, amb: janela });
+  assert.equal(r.achou, false);
+  assert.equal(r.candidatas, 1, 'a linha do velho foi vista e recusada: tem de aparecer na conta');
+  assert.equal(r.fim, true);
+});
+
 test('🔑 c3/406: a lista que não renderizou nada devolve `datas: 0` (é o que separa "não carregou" de "o post não está lá")', async () => {
   // O job 406 da conta 359: 25 rolagens, 0 candidatas, e o texto da página sem uma data — a lista do Studio não trouxe
   // linha nenhuma. A busca do operário achou o post 90 s depois. Sem este número, descobrir isso exigia entrar na máquina.
