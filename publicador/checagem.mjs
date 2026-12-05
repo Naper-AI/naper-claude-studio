@@ -47,6 +47,26 @@ export function decisaoNoDialogo({ semChecagem, temBotao, jaConfirmou }) {
   return temBotao ? 'confirmar' : 'voltar-a-esperar';
 }
 
+/**
+ * NUNCA ESPERA (05/12/2026, regra final do Santiago): o postador nunca espera a checagem terminar, com ou sem a configuração da creator — clica em
+ * Publicar/Agendar e a checagem segue do lado do TikTok. A espera só volta pela trava do diálogo (`decisaoNoDialogo`). O texto que fica em `checagem`.
+ */
+export const SEM_ESPERAR_A_CHECAGEM = 'sem esperar a checagem: ela segue do lado do TikTok';
+
+/**
+ * A SONDA DAS CHAVES (05/12/2026, só leitura, nenhum clique): o estado e o rótulo das chaves na área da checagem, do "Disclose post content" e do
+ * "Content disclosure and ads settings", curtos, no fim da `checagem`. É por ela que os posts reais ensinam o seletor da chave a desmarcar.
+ */
+export function comSondaDasChaves(checagem, areas) {
+  if (!areas || areas.length === 0) return checagem;
+  const partes = areas.map((a) => {
+    if (!a.achou) return `${a.area}=-`;
+    const chaves = (a.chaves || []).slice(0, 3).map((k) => `${String(k.estado).slice(0, 6)}${k.rotulo ? `(${String(k.rotulo).replace(/\s+/g, ' ').trim().slice(0, 24)})` : ''}`);
+    return `${a.area}=${chaves.length > 0 ? chaves.join('/') : 'sem-chave'}`;
+  });
+  return `${checagem} · chaves: ${partes.join(' ')}`.slice(0, 400);
+}
+
 /** Os rótulos dos botões do diálogo, curtos e sem repetir, no fim da `checagem` (o campo que o operário guarda): é por eles que se aprende o botão. */
 export function comRotulosDoDialogo(checagem, rotulos) {
   const limpos = [...new Set((rotulos || []).map((s) => String(s).replace(/\s+/g, ' ').trim()).filter(Boolean))].slice(0, 6).map((s) => s.slice(0, 24));
