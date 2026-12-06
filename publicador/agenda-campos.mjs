@@ -13,6 +13,8 @@
 // Este módulo cuida SÓ da variante nova. Quem decide qual variante é a tela é o `tiktok.mjs` (há campos HH:MM na seção?).
 // Nunca clica em publicar nem em agendar: só preenche data e hora e devolve o que ficou nos campos, para a conferência.
 
+import { motivoDoMinutoFora } from './comum.mjs';
+
 /** A variante pela própria tela: os valores dos campos da seção "When to post". */
 export async function valoresDosCampos(secao) {
   return secao.locator('input').evaluateAll((els) => els.map((e) => String(e.value ?? ''))).catch(() => []);
@@ -33,9 +35,10 @@ const MESES_LONGO = ['january', 'february', 'march', 'april', 'may', 'june', 'ju
 export async function agendarPorCampos(page, secao, alvo, { esperar = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const alvoIso = dataIso(alvo);
   const alvoHora = `${alvo.hh}:${alvo.mm}`;
-  if (Number(alvo.mm) % 5 !== 0) {
-    return { ok: false, motivo: `o TikTok só agenda de 5 em 5 minutos, e o pedido é para ${alvoHora}. Nada foi postado.` };
-  }
+  // Rede de segurança: o `tiktok.mjs` já barra o minuto fora do passo antes de tocar na tela (a regra é do TikTok, não
+  // desta variante), mas quem chamar este módulo direto também precisa parar aqui.
+  const foraDoPasso = motivoDoMinutoFora(alvo.hh, alvo.mm);
+  if (foraDoPasso) return { ok: false, motivo: foraDoPasso };
   const campos = secao.locator('input');
   const indice = async (teste) => (await valoresDosCampos(secao)).findIndex(teste);
 

@@ -21,7 +21,7 @@ Primeira vez: `chrome.mjs --login tiktok`, a criadora entra na conta nessa janel
  "hashtags": ["#riachuelo", "#calcajeans"], "produtoId": "1731352381277373661", "nomeProduto": "Calça wide slim Riachuelo",
  "capa": "C:/.../capa.jpg", "quando": "2026-11-20 15:10", "conteudoDeMarca": true, "contaEsperada": "@usuario", "seco": false}
 ```
-- `quando`: `"agora"` ou `"AAAA-MM-DD HH:mm"` em horário de Brasília. `capa` opcional (sem ela, um quadro do meio do vídeo via ffmpeg). `nomeProduto` até 30 caracteres.
+- `quando`: `"agora"` ou `"AAAA-MM-DD HH:mm"` em horário de Brasília, com o minuto de 5 em 5 (o TikTok só agenda assim; fora do passo, o kit para antes de abrir o Chrome, com `parou` e código 6, e nunca arredonda). `capa` opcional (sem ela, um quadro do meio do vídeo via ffmpeg). `nomeProduto` até 30 caracteres.
 - `seco: true` faz tudo e para antes de Post/Schedule. Use para testar; confira a `foto` da saída.
 
 ## post.json (YouTube, beta)
