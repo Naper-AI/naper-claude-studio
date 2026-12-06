@@ -239,6 +239,21 @@ export function medidaDaLista(antes, achada, daBusca) {
 }
 
 /**
+ * AS ROLAGENS SÃO AS DA LISTA (06/12/2026, a revisão da c3). Pura.
+ *
+ * 🪤 **O defeito que isto conserta:** a BUSCA também rola — 2 passos por consulta, até 2 consultas por rodada —, e a conta antiga somava
+ * tudo no mesmo `rolagens`. Um post ACHADO PELA BUSCA, sem a lista ter sido rolada uma única vez, chegava ao banco com "4 rolagens": o
+ * número dizia o contrário do que aconteceu, e é por ele que se lê se a LISTA carregou (`datas: 0` com rolagens = não carregou).
+ *
+ * Então só a leitura da lista soma. Quanto a busca rolou já sai no log de cada leitura, que é onde isso serve.
+ */
+export function somarRolagens(antes, rol, daBusca) {
+  const atual = (antes && antes.rolagens) || 0;
+  if (daBusca || !rol) return atual;
+  return atual + (rol.rolagens || 0);
+}
+
+/**
  * O QUE A LINHA DO POST TEM DE TER PARA CONTAR (05/12/2026, revisão do kit #21). Pura.
  *
  * 🔴 Sem isto, a rolagem é PERIGOSA: um post VELHO com os mesmos 40 caracteres de legenda, lá embaixo na lista, seria achado — e, num
