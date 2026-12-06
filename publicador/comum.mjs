@@ -71,6 +71,17 @@ export async function conectar(p, deps = {}) {
 
 export const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// O TikTok Studio só agenda de 5 em 5 minutos, nas DUAS variantes da tela "When to post" (a de campos e a de opções
+// "Hours 21"/"Minutes 30"). Com um minuto fora do passo, a opção simplesmente não existe na lista.
+// O kit NUNCA arredonda: arredondar sozinho postaria noutra hora sem ninguém saber. Quem pede o post é que acerta o horário.
+export const PASSO_DO_MINUTO = 5;
+
+/** O motivo legível quando o minuto pedido não existe na lista do TikTok, ou `null` quando o horário serve. */
+export const motivoDoMinutoFora = (hh, mm) =>
+  Number(mm) % PASSO_DO_MINUTO !== 0
+    ? `o TikTok só agenda de 5 em 5 minutos: o horário ${hh}:${mm} está fora do passo. Nada foi postado.`
+    : null;
+
 /** A página do TikTok foi mandada para o login: o único sinal de "ninguém logado" que não depende da sonda responder. */
 export const RX_PAGINA_DE_LOGIN = /tiktok\.com\/login\b/i;
 

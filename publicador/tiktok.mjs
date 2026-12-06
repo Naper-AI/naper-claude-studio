@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { args, porta as qualPorta, conectar, esperar, sessaoDoTikTok } from './comum.mjs';
+import { args, porta as qualPorta, conectar, esperar, motivoDoMinutoFora, sessaoDoTikTok } from './comum.mjs';
 import { agendarPorCampos, dataIso, ehDataIso, ehHora, valoresDosCampos } from './agenda-campos.mjs';
 import { capaSemTravar } from './capa.mjs';
 import { CHECAGEM_PULADA, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, chaveLigada, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, erroDaChecagem, esperaAChecagem, fimDoPrazo, marcarChaveDaChecagem, passoDaChave, sondarChaves, textoDaChave } from './checagem.mjs';
@@ -35,6 +35,11 @@ if (agendar) {
   const m = String(c.quando).match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/);
   if (!m) fim(2, { ok: false, erro: '"quando" deve ser "agora" ou "AAAA-MM-DD HH:mm" (horário de Brasília).' });
   alvo = { ano: +m[1], mes: +m[2], dia: +m[3], hh: m[4], mm: m[5] };
+  // O minuto fora do passo de 5 não existe na lista do TikTok: para AQUI, antes do Chrome e do envio do vídeo. Antes, a variante de
+  // opções só parava no timeout de 30 s do `scrollIntoViewIfNeeded` ("Minutes 28"), com o erro técnico cru, e cada nova tentativa
+  // subia o vídeo de novo. É `parou` (a parada com motivo), não `erro`: não há o que tentar de novo com o mesmo horário.
+  const foraDoPasso = motivoDoMinutoFora(alvo.hh, alvo.mm);
+  if (foraDoPasso) fim(6, { ok: false, parou: foraDoPasso });
 }
 r.video = path.basename(c.arquivo);
 
