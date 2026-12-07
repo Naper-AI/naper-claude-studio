@@ -11,7 +11,7 @@ import { args, porta as qualPorta, conectar, esperar, motivoDoMinutoFora, sessao
 import { agendarPorCampos, dataIso, ehDataIso, ehHora, valoresDosCampos } from './agenda-campos.mjs';
 import { capaSemTravar } from './capa.mjs';
 import { CHECAGEM_PULADA, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, chaveLigada, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, erroDaChecagem, esperaAChecagem, fimDoPrazo, marcarChaveDaChecagem, passoDaChave, sondarChaves, textoDaChave } from './checagem.mjs';
-import { estadoNaLista, exigenciasDaLinha, lerLinhaDoPost, medidaDaLista, procurarRolando, resultadoDaLista } from './lista.mjs';
+import { estadoNaLista, exigenciasDaLinha, lerLinhaDoPost, medidaDaLista, procurarRolando, resultadoDaLista, somarRolagens } from './lista.mjs';
 import { ROTA_DO_POST, leituraDaRede } from './rede.mjs';
 
 const { flags, resto } = args();
@@ -462,7 +462,6 @@ try {
     if (r.naLista) return true;
     // A legenda inteira vai junto: é o que o `soAColuna` tira do texto antes de contar data e ano (legenda com "verão 2026" ou "até 10 de dez" não decide nada).
     const rol = await page.evaluate(procurarRolando, { trecho, legenda: c.legenda, ...exigencias, maxRolagens, pausaMs: 1200 }).catch(() => null);
-    r.rolagens = (r.rolagens || 0) + ((rol && rol.rolagens) || 0);
     /*
      * A medida vai no resultado mesmo quando NÃO acha (o job 406 da conta 359): `datas: 0` é a lista que não carregou;
      * `candidatas` > 0 sem achar é a régua da linha recusando o que viu. O operário e o servidor repassam os três.
@@ -470,7 +469,11 @@ try {
      * 🪤 Só a da LISTA, e o MAIOR que ela já mostrou (a revisão da c3): a página da BUSCA é filtrada, então o `datas`
      * dela é pequeno por natureza e apagaria justamente o sinal do 406 ("a lista não trouxe linha nenhuma"). O maior
      * entre as leituras da lista responde o que interessa — ela chegou a renderizar alguma vez?
+     *
+     * 🪤 O `rolagens` segue a MESMA regra desde 06/12/2026 (`somarRolagens`): a busca também rola, e somar as rolagens
+     * dela fazia um post achado pela busca chegar com "4 rolagens" sem a lista ter sido rolada nenhuma vez.
      */
+    r.rolagens = somarRolagens(r, rol, daBusca);
     Object.assign(r, medidaDaLista(r, rol, daBusca));
     if (rol && rol.achou) { r.naLista = true; r.linhaNaLista = rol.linha; r.conferido = `${onde}, ${r.rolagens} rolagens`; }
     const comoFoi = !rol ? 'não deu para procurar'

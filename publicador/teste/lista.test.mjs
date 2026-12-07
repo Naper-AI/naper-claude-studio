@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { diaEMes, estadoNaLista, exigenciasDaLinha, horaDaLista, lerLinhaDoPost, medidaDaLista, procurarRolando, resultadoDaLista } from '../lista.mjs';
+import { diaEMes, estadoNaLista, exigenciasDaLinha, horaDaLista, lerLinhaDoPost, medidaDaLista, procurarRolando, resultadoDaLista, somarRolagens } from '../lista.mjs';
 
 // As linhas como a 7b as leu na lista do Studio do p22, em 05/12/2026 (sem a legenda).
 const AGENDADO = 'Dec 5, 8:00 AM (GMT-3) Sao Paulo 0 views';
@@ -439,6 +439,23 @@ test('🔑 a medida que fica no resultado é a da LISTA: a página filtrada da b
   assert.deepEqual(medidaDaLista({ candidatas: 2, datas: 50 }, { candidatas: 0, datas: 0 }, false), { candidatas: 2, datas: 50 });
   // Sem resposta do navegador, o que já havia fica.
   assert.deepEqual(medidaDaLista({ candidatas: 1, datas: 9 }, null, false), { candidatas: 1, datas: 9 });
+});
+
+test('🔑 as `rolagens` são as da LISTA: a busca rola 2 por consulta e não entra na conta', () => {
+  // 🪤 O defeito (06/12/2026): somando tudo, um post ACHADO PELA BUSCA chegava ao banco com "4 rolagens" sem a lista ter
+  // sido rolada nenhuma vez — e é por esse número que se lê se a lista carregou (`datas: 0` com rolagens = não carregou).
+  const semRolar = somarRolagens({}, { rolagens: 0, achou: false }, false);
+  assert.equal(semRolar, 0);
+  // As duas consultas da busca, achando ou não: a conta não mexe.
+  let r = semRolar;
+  for (const q of [1, 2]) r = somarRolagens({ rolagens: r }, { rolagens: 2, achou: q === 2 }, true);
+  assert.equal(r, 0);
+  // A rolagem da LISTA soma, e as leituras da lista se acumulam (a 1ª curta + a rolada, nas 3 rodadas).
+  assert.equal(somarRolagens({ rolagens: 0 }, { rolagens: 25 }, false), 25);
+  assert.equal(somarRolagens({ rolagens: 25 }, { rolagens: 7 }, false), 32);
+  // Sem resposta do navegador, o que já havia fica.
+  assert.equal(somarRolagens({ rolagens: 4 }, null, false), 4);
+  assert.equal(somarRolagens(null, null, false), 0);
 });
 
 test('o estado da linha publicada sai sem a palavra "views" (a lista põe o número e o cabeçalho diz a coluna)', () => {
