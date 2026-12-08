@@ -216,7 +216,9 @@ try {
   const ed = page.locator('.public-DraftEditor-content').first();
   await ed.scrollIntoViewIfNeeded();
   await ed.click(); await page.keyboard.press('Control+A'); await page.keyboard.press('Backspace'); await esperar(400);
-  await page.keyboard.type(c.legenda + ' ', { delay: 25 });
+  // Quebra de linha do Windows (CRLF) vira LF antes de digitar: o \r também é digitado como Enter, e cada linha em branco sairia
+  // dobrada (lote do @naper.ai de 08/12/2026, legenda montada no Windows).
+  await page.keyboard.type(c.legenda.replace(/\r\n?/g, '\n') + ' ', { delay: 25 });
   const marcaNome = (c.marca || '').replace(/^@/, '');
   if (marcaNome) {
     await page.keyboard.type('@' + marcaNome, { delay: 140 });
@@ -229,12 +231,21 @@ try {
   }
   r.hashtags = [];
   for (const t of hashtags) {
-    await page.keyboard.type(' ' + t, { delay: 110 }); await esperar(2500);
+    await page.keyboard.type(' ' + t, { delay: 110 });
     const sug = page.locator('div, span').filter({ hasText: new RegExp('^#?' + escRx(t.replace('#', '')) + '$', 'i') });
+    // A sugestão é a da LISTA, nunca o próprio texto da hashtag dentro do editor (08/12/2026, ensaio do @naper.ai): o "#awin" recém-digitado
+    // casa com a mesma busca, e o clique nele pôs o cursor no meio da palavra; as hashtags seguintes entraram ali dentro e o fim da
+    // legenda sumiu. A lista pode demorar: tenta por até 6 s.
     let ok = false;
-    for (let i = (await sug.count()) - 1; i >= 0; i--) {
-      const s = sug.nth(i);
-      if (await s.isVisible().catch(() => false)) { const box = await s.boundingBox(); if (box && box.y > 380) { await s.click(); ok = true; break; } }
+    for (let tent = 0; tent < 6 && !ok; tent++) {
+      await esperar(tent === 0 ? 2500 : 700);
+      for (let i = (await sug.count()) - 1; i >= 0; i--) {
+        const s = sug.nth(i);
+        if (!(await s.isVisible().catch(() => false))) continue;
+        if (await s.evaluate((el) => !!el.closest('[contenteditable="true"], .public-DraftEditor-content')).catch(() => true)) continue;
+        const box = await s.boundingBox();
+        if (box && box.y > 380) { await s.click(); ok = true; break; }
+      }
     }
     if (!ok) await page.keyboard.press('Escape').catch(() => {});
     r.hashtags.push({ tag: t, escolhidaNaLista: ok });
@@ -244,6 +255,15 @@ try {
   r.entidades = ((await ed.innerHTML()).match(/class="mention"/g) || []).length;
   r.entidadesEsperadas = (marcaNome ? 1 : 0) + hashtags.length;
   if (r.entidades < r.entidadesEsperadas) log(`ATENÇÃO: só ${r.entidades} de ${r.entidadesEsperadas} menções/hashtags viraram entidades`);
+  // A legenda que ficou no editor tem de ser a pedida, palavra por palavra (sem contar espaços e quebras de linha). Se não for, nada
+  // é postado: uma legenda embaralhada no ar é pior que post nenhum.
+  const soPalavras = (s) => s.replace(/\s+/g, ' ').trim();
+  const pedida = soPalavras([c.legenda, marcaNome ? '@' + marcaNome : '', ...hashtags].filter(Boolean).join(' '));
+  r.legendaConfere = soPalavras(r.descricao) === pedida;
+  if (!r.legendaConfere) {
+    r.foto = await foto('legenda-diferente.png');
+    await parar(6, { ok: false, parou: 'a legenda no editor do TikTok não bate com a pedida (ver "descricao"). Nada foi postado.', legendaPedida: pedida });
+  }
   log('etapa: legenda escrita');
 
   // 4) Capa: a da criadora, ou um quadro do meio do vídeo (ffmpeg).
