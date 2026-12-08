@@ -1,10 +1,12 @@
 // Publica (ou agenda) um post no TikTok pelo TikTok Studio: COM o produto do TikTok Shop no carrinho ou, desde 08/12/2026, SEM produto.
 // Uso: node publicador/tiktok.mjs <post.json> [--porta 9333]
-// post.json: {arquivo, legenda, marca, hashtags, produtoId?, nomeProduto?, capa?, quando?: "agora"|"AAAA-MM-DD HH:mm" (Brasília),
+// post.json: {arquivo, legenda, marca, hashtags, produtoId?, nomeProduto?, semProduto?: true, capa?, quando?: "agora"|"AAAA-MM-DD HH:mm" (Brasília),
 //             conteudoDeMarca?: true, contaEsperada?: "@usuario", seco?: true}
-// O PRODUTO É OPCIONAL (08/12/2026): os vídeos da própria marca não têm produto do TikTok Shop e saem por este mesmo kit. `produtoId` e
-// `nomeProduto` vão sempre juntos: os dois = o fluxo de sempre, sem nenhuma mudança; nenhum dos dois = post SEM produto (o passo do produto é
-// pulado inteiro e a saída diz `produto: "sem produto"`); só um = erro de uso, código 2. A regra mora em `post.mjs` (pura, com teste).
+// O PRODUTO É OPCIONAL (08/12/2026): os vídeos da própria marca não têm produto do TikTok Shop e saem por este mesmo kit. Com `produtoId` e
+// `nomeProduto` (sempre juntos) = o fluxo de sempre, sem nenhuma mudança. Com `semProduto: true` (o booleano) e sem os dois = post SEM produto: o
+// passo do produto é pulado inteiro e a saída diz `produto: "sem produto"`. O resto é erro de uso, código 2: nem o produto nem o `semProduto` (a
+// TRAVA: faltar o produto não basta, e quem o esqueceu continua barrado), só um dos dois campos, ou o `semProduto` junto do produto. A regra mora
+// em `post.mjs` (pura, com teste).
 // Saída: um JSON com o que foi feito. Código de saída 0 só se o post foi concluído (ou, em "seco", montado até o fim).
 import fs from 'node:fs';
 import os from 'node:os';
@@ -28,7 +30,7 @@ const escRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 if (!resto[0]) fim(2, { ok: false, erro: 'Uso: node publicador/tiktok.mjs <post.json>' });
 let c;
 try { c = JSON.parse(fs.readFileSync(resto[0], 'utf8')); } catch (e) { fim(2, { ok: false, erro: 'Não consegui ler o JSON do post: ' + e.message }); }
-// O que falta e o produto opcional (os dois campos, ou nenhum) saem da `leituraDoPost` (`post.mjs`); o disco segue conferido aqui, na ordem de sempre.
+// O que falta e o produto opcional (os dois campos, ou o `semProduto: true`) saem da `leituraDoPost` (`post.mjs`); o disco segue conferido aqui, na ordem de sempre.
 const leitura = leituraDoPost(c);
 if (leitura.erro) fim(2, { ok: false, erro: leitura.erro });
 const { comProduto } = leitura;
@@ -149,8 +151,8 @@ try {
   await esperar(2500); await fecharAvisos(page); log('vídeo enviado');
 
   // 2) Produto primeiro: precisa estar Active e com estoque.
-  // SEM PRODUTO (08/12/2026): o post.json sem `produtoId` e `nomeProduto` pula este passo INTEIRO — o "Add link" nem é aberto e nada é buscado — e
-  // segue da legenda em diante, igual. É o caso dos vídeos da própria marca, que não têm produto do TikTok Shop.
+  // SEM PRODUTO (08/12/2026): o post.json com `semProduto: true` (e sem `produtoId` e `nomeProduto`) pula este passo INTEIRO — o "Add link" nem é
+  // aberto e nada é buscado — e segue da legenda em diante, igual. É o caso dos vídeos da própria marca, que não têm produto do TikTok Shop.
   if (comProduto) {
     await page.getByText(T.addLink).first().scrollIntoViewIfNeeded().catch(() => {});
     await page.locator('button').filter({ hasText: T.add }).first().click();
@@ -207,7 +209,7 @@ try {
     r.produtoNoPost = (await page.getByText(T.addLink).first().locator('xpath=ancestor::div[2]').innerText().catch(() => '')).replace(/\s+/g, ' ').replace(/Add link Add|Adicionar link Adicionar/i, '').trim() || c.nomeProduto;
     log('produto no carrinho: ' + r.produtoNoPost);
   } else {
-    log('sem produto: o passo do produto foi pulado (o post.json veio sem produtoId e nomeProduto)');
+    log('sem produto: o passo do produto foi pulado (o post.json pede semProduto: true)');
   }
 
   // 3) Legenda: texto + @marca (da lista) + hashtags (da lista), para virarem entidades de verdade.
@@ -255,10 +257,11 @@ try {
   }
   log('etapa: capa');
 
-  // 5) Conteúdo de marca.
+  // 5) Conteúdo de marca. Só com `true`, o booleano (08/12/2026), que é o que o README sempre mostrou e o que o operário da Naper manda: antes,
+  // qualquer valor ligado marcava as duas chaves, até o texto "false".
   const mais = page.getByText(T.showMore).first();
   if (await mais.isVisible().catch(() => false)) { await mais.click(); await esperar(1200); }
-  if (c.conteudoDeMarca) {
+  if (c.conteudoDeMarca === true) {
     const sw = page.getByText(T.disclose).first().locator('xpath=ancestor::div[1]').locator('[role=switch], input[type=checkbox]').first();
     if (await sw.count()) await sw.click({ force: true });
     else await page.getByText(T.disclose).first().locator('xpath=following::*[@role="switch" or self::input][1]').click({ force: true });

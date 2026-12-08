@@ -1,4 +1,5 @@
-// A leitura do post.json do TikTok (08/12/2026): o produto é opcional. Os dois campos = o post de sempre; nenhum = post SEM produto; só um = erro.
+// A leitura do post.json do TikTok (08/12/2026): o produto é opcional, com TRAVA. Os dois campos = o post de sempre; `semProduto: true` sem os
+// dois = post SEM produto; e o resto é erro: nem o produto nem a trava, só um dos dois campos, a trava junto do produto, a trava que não é o booleano.
 // A regra é uma função pura (`post.mjs`); e o `tiktok.mjs` roda de verdade contra uma porta fechada, sem Chrome nem Playwright: ele lê o post.json,
 // passa (ou não) da leitura e para no Chrome que "não está aberto".
 //   node --test publicador/teste/post.test.mjs
@@ -11,17 +12,21 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { OS_DOIS_JUNTOS, SEM_PRODUTO, leituraDoPost } from '../post.mjs';
+import { OS_DOIS_JUNTOS, SE_CONTRADIZEM, SEM_PRODUTO, SEM_PRODUTO_PEDE, SO_O_BOOLEANO, leituraDoPost } from '../post.mjs';
 
 const TIKTOK = fileURLToPath(new URL('../tiktok.mjs', import.meta.url));
 
 // Nada daqui é de uma conta de verdade: o caminho, a legenda e o id do produto são inventados.
 const BASE = { arquivo: 'C:/videos/video.mp4', legenda: 'A calça que mais vendeu no meu perfil' };
 const PRODUTO = { produtoId: '1234567890123456789', nomeProduto: 'Calça wide slim' };
+// O erro de quem não mandou nem o produto nem a trava: a frase que o kit sempre deu, e a trava dita depois.
+const FALTA_O_PRODUTO = `Falta "produtoId" no JSON do post. ${SEM_PRODUTO_PEDE}`;
 
 test('🔑 com os dois campos do produto: o post de sempre, e todos os outros campos passam como vieram', () => {
   const json = { ...BASE, ...PRODUTO, marca: 'marca', hashtags: ['#moda', 'jeans'], capa: 'C:/videos/capa.jpg', quando: '2026-12-10 21:30', conteudoDeMarca: true, contaEsperada: '@usuario', seco: true, semChecagem: true };
   assert.deepEqual(leituraDoPost(json), { post: json, comProduto: true, avisos: [] });
+  // O `semProduto` desligado (`false`, ou vazio) é o mesmo que não mandar: o post segue com o produto.
+  for (const desligado of [false, null, 0, '']) assert.equal(leituraDoPost({ ...json, semProduto: desligado }).comProduto, true, JSON.stringify(desligado));
 });
 
 test('com produto: o `produtoId` vira texto e o `nomeProduto` é cortado em 30 caracteres, com o aviso de sempre nas etapas', () => {
@@ -35,17 +40,46 @@ test('com produto: o `produtoId` vira texto e o `nomeProduto` é cortado em 30 c
   assert.deepEqual([justo.post.nomeProduto, justo.avisos], ['n'.repeat(30), []]);
 });
 
-test('🔑 sem nenhum dos dois: vale, e é post SEM produto (ausente, `null` ou vazio, tanto faz)', () => {
-  for (const semOsDois of [{}, { produtoId: null, nomeProduto: null }, { produtoId: '', nomeProduto: '' }]) {
-    const l = leituraDoPost({ ...BASE, hashtags: ['#novidades'], quando: 'agora', ...semOsDois });
-    assert.equal(l.erro, undefined, JSON.stringify(semOsDois));
-    assert.equal(l.comProduto, false);
-    assert.deepEqual(l.avisos, []);
-    assert.deepEqual([l.post.arquivo, l.post.legenda, l.post.hashtags, l.post.quando], [BASE.arquivo, BASE.legenda, ['#novidades'], 'agora']);
+test('🔑 a trava: o post só é SEM produto com `semProduto: true`', () => {
+  const json = { ...BASE, hashtags: ['#novidades'], quando: 'agora', semProduto: true };
+  assert.deepEqual(leituraDoPost(json), { post: json, comProduto: false, avisos: [] });
+  // Os campos do produto vazios, junto da trava, são o mesmo que ausentes: não há produto nenhum para contradizer.
+  for (const vazios of [{ produtoId: null, nomeProduto: null }, { produtoId: '', nomeProduto: '' }]) {
+    const l = leituraDoPost({ ...json, ...vazios });
+    assert.deepEqual([l.erro, l.comProduto, l.avisos], [undefined, false, []], JSON.stringify(vazios));
   }
 });
 
-test('🔑 só um dos dois é erro de uso: meio produto nunca vira post sem carrinho', () => {
+test('🔑 sem a trava e sem os dois campos: barrado como sempre, com a frase de sempre, e a trava dita depois', () => {
+  // O pod que manda os campos vazios por defeito (ausentes, `null` ou vazios) continua barrado: faltar o produto não é pedir o post sem ele.
+  for (const semOsDois of [{}, { produtoId: null, nomeProduto: null }, { produtoId: '', nomeProduto: '' }, { produtoId: 0 }]) {
+    assert.deepEqual(leituraDoPost({ ...BASE, hashtags: ['#novidades'], quando: 'agora', ...semOsDois }), { erro: FALTA_O_PRODUTO }, JSON.stringify(semOsDois));
+  }
+  // A trava desligada é não pedir.
+  for (const desligado of [false, null, 0, '']) assert.deepEqual(leituraDoPost({ ...BASE, semProduto: desligado }), { erro: FALTA_O_PRODUTO }, JSON.stringify(desligado));
+  // A frase que o kit sempre deu para este caso, inteira e no começo; a trava vem depois, curta.
+  assert.equal(FALTA_O_PRODUTO, 'Falta "produtoId" no JSON do post. Post sem produto pede "semProduto": true.');
+});
+
+test('🔑 a trava é o booleano: o texto "true" e o número 1 são recusados, sem produto e com produto', () => {
+  for (const naoVale of ['true', 1, 'sim', 'false', {}, []]) {
+    // Sem produto: não vira post sem produto.
+    assert.deepEqual(leituraDoPost({ ...BASE, semProduto: naoVale }), { erro: SO_O_BOOLEANO }, JSON.stringify(naoVale));
+    // Com produto: também não segue. O kit não adivinha se quiseram o post sem produto ou com ele.
+    assert.deepEqual(leituraDoPost({ ...BASE, ...PRODUTO, semProduto: naoVale }), { erro: SO_O_BOOLEANO }, JSON.stringify(naoVale));
+  }
+  assert.match(SO_O_BOOLEANO, /^"semProduto" deve ser true, o booleano/);
+});
+
+test('🔑 a trava junto do produto é erro: os dois pedidos se contradizem, e o kit não escolhe um', () => {
+  // Com os dois campos, só com o `produtoId`, só com o `nomeProduto`.
+  for (const produto of [PRODUTO, { produtoId: PRODUTO.produtoId }, { nomeProduto: PRODUTO.nomeProduto }]) {
+    assert.deepEqual(leituraDoPost({ ...BASE, ...produto, semProduto: true }), { erro: SE_CONTRADIZEM }, JSON.stringify(produto));
+  }
+  assert.match(SE_CONTRADIZEM, /"semProduto": true junto de "produtoId" ou "nomeProduto": os dois pedidos se contradizem/);
+});
+
+test('🔑 só um dos dois (sem a trava) é erro de uso: meio produto nunca vira post sem carrinho', () => {
   // Só o `produtoId`.
   assert.deepEqual(leituraDoPost({ ...BASE, produtoId: PRODUTO.produtoId }), { erro: `Falta "nomeProduto" no JSON do post. ${OS_DOIS_JUNTOS}` });
   // Só o `nomeProduto`.
@@ -53,12 +87,12 @@ test('🔑 só um dos dois é erro de uso: meio produto nunca vira post sem carr
   // O outro campo vazio é o mesmo que ausente.
   assert.match(leituraDoPost({ ...BASE, produtoId: '1', nomeProduto: '' }).erro, /^Falta "nomeProduto" no JSON do post\. /);
   assert.match(leituraDoPost({ ...BASE, produtoId: null, nomeProduto: 'produto' }).erro, /^Falta "produtoId" no JSON do post\. /);
-  // A frase de sempre fica no começo; a regra vem depois, e diz as duas saídas: os dois, ou nenhum.
-  assert.match(OS_DOIS_JUNTOS, /sempre juntos.*os dois.*nenhum dos dois/);
+  // A frase de sempre fica no começo; a regra vem depois, e diz as duas saídas: os dois, ou nenhum e a trava.
+  assert.match(OS_DOIS_JUNTOS, /sempre juntos.*os dois.*nenhum dos dois e "semProduto": true/);
 });
 
-test('sem `arquivo` ou sem `legenda`: o erro de sempre, com ou sem produto, e antes do erro do produto', () => {
-  for (const produto of [PRODUTO, {}, { produtoId: '1' }]) {
+test('sem `arquivo` ou sem `legenda`: o erro de sempre, com ou sem produto, e antes dos erros do produto e da trava', () => {
+  for (const produto of [PRODUTO, {}, { produtoId: '1' }, { semProduto: true }, { semProduto: 'true' }, { ...PRODUTO, semProduto: true }]) {
     assert.deepEqual(leituraDoPost({ legenda: 'legenda', ...produto }), { erro: 'Falta "arquivo" no JSON do post.' }, JSON.stringify(produto));
     assert.deepEqual(leituraDoPost({ arquivo: 'video.mp4', ...produto }), { erro: 'Falta "legenda" no JSON do post.' }, JSON.stringify(produto));
     assert.deepEqual(leituraDoPost({ arquivo: 'video.mp4', legenda: '', ...produto }), { erro: 'Falta "legenda" no JSON do post.' });
@@ -74,6 +108,9 @@ test('pura: o objeto recebido não é mexido (o texto e o corte ficam na cópia)
   const l = leituraDoPost(json);
   assert.deepEqual([json.produtoId, json.nomeProduto.length], [7, 40]);
   assert.deepEqual([l.post.produtoId, l.post.nomeProduto.length], ['7', 30]);
+  // O post sem produto também volta numa cópia.
+  const semProduto = Object.freeze({ ...BASE, semProduto: true });
+  assert.notEqual(leituraDoPost(semProduto).post, semProduto);
 });
 
 /** Uma porta onde ninguém escuta: o Chrome "não está aberto", e o kit diz isso logo, sem precisar do Playwright. */
@@ -103,14 +140,14 @@ async function rodarOKit(campos) {
   }
 }
 
-test('🔑 o kit, SEM produto: passa da leitura, chega ao Chrome (aqui, fechado) e a saída diz "sem produto" com todas as letras', async () => {
-  const { status, saida } = await rodarOKit({});
+test('🔑 o kit, SEM produto (com a trava): passa da leitura, chega ao Chrome (aqui, fechado) e a saída diz "sem produto" com todas as letras', async () => {
+  const { status, saida } = await rodarOKit({ semProduto: true });
   assert.equal(status, 1);
   assert.match(saida.erro, /não está aberto na porta/);
   assert.equal(saida.produto, 'sem produto');
   assert.equal(SEM_PRODUTO, 'sem produto');
   // Também na parada antes do Chrome (o minuto fora do passo): a saída continua dizendo que o post é sem produto.
-  const fora = await rodarOKit({ quando: '2026-12-10 21:28' });
+  const fora = await rodarOKit({ semProduto: true, quando: '2026-12-10 21:28' });
   assert.deepEqual([fora.status, fora.saida.produto], [6, 'sem produto']);
   assert.match(fora.saida.parou, /21:28 está fora do passo/);
 });
@@ -123,7 +160,21 @@ test('🔑 o kit, COM produto: como sempre — chega ao Chrome, com o aviso do c
   assert.equal('produto' in saida, false);
 });
 
-test('o kit, com meio produto ou sem o que é obrigatório: erro de uso (código 2), antes do Chrome', async () => {
+test('🔑 o kit, sem o produto e sem a trava: erro de uso (código 2) antes do Chrome, e nada diz "sem produto"', async () => {
+  for (const campos of [{}, { produtoId: '', nomeProduto: '' }, { semProduto: false }]) {
+    const { status, saida } = await rodarOKit(campos);
+    assert.deepEqual([status, saida], [2, { etapas: [], ok: false, erro: FALTA_O_PRODUTO }], JSON.stringify(campos));
+  }
+});
+
+test('o kit, com a trava malfeita, a trava junto do produto, meio produto ou sem o que é obrigatório: erro de uso (código 2), antes do Chrome', async () => {
+  // O texto "true" e o número 1 não são a trava.
+  for (const naoVale of ['true', 1]) {
+    const { status, saida } = await rodarOKit({ semProduto: naoVale });
+    assert.deepEqual([status, saida], [2, { etapas: [], ok: false, erro: SO_O_BOOLEANO }], JSON.stringify(naoVale));
+  }
+  const osDoisPedidos = await rodarOKit({ ...PRODUTO, semProduto: true });
+  assert.deepEqual([osDoisPedidos.status, osDoisPedidos.saida], [2, { etapas: [], ok: false, erro: SE_CONTRADIZEM }]);
   const soId = await rodarOKit({ produtoId: '1' });
   assert.deepEqual([soId.status, soId.saida.ok, soId.saida.erro], [2, false, `Falta "nomeProduto" no JSON do post. ${OS_DOIS_JUNTOS}`]);
   const soNome = await rodarOKit({ nomeProduto: 'produto' });
