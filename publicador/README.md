@@ -1,9 +1,11 @@
 # Publicador do Naper Studio (para o Claude)
 
-Posta sozinho no TikTok Shop COM o produto no carrinho (e Shorts no YouTube, beta). Usa um Chrome com perfil PRÓPRIO (`NaperStudio/chrome`, nunca o Chrome normal da criadora) controlado por Playwright via CDP, porque a API da Naper não anexa produto, o navegador do app não anexa arquivo e a extensão Claude in Chrome limita uploads a 10 MB.
+Posta sozinho no TikTok Shop COM o produto no carrinho (e Shorts no YouTube, beta). Desde 08/12/2026 também posta no TikTok SEM produto, para o vídeo que não tem produto do TikTok Shop (os da própria marca). Usa um Chrome com perfil PRÓPRIO (`NaperStudio/chrome`, nunca o Chrome normal da criadora) controlado por Playwright via CDP, porque a API da Naper não anexa produto, o navegador do app não anexa arquivo e a extensão Claude in Chrome limita uploads a 10 MB.
 
 ## Quando usar
 Quando a criadora pedir para postar/agendar um vídeo no TikTok Shop com produto (ou um Short no YouTube) e o arquivo estiver no computador.
+
+Sem produto (08/12/2026): só para o vídeo que não tem produto do TikTok Shop, como os da própria marca. Vídeo de produto vai SEMPRE com `produtoId` e `nomeProduto`: sem os dois o kit não barra mais, e o post sai sem o carrinho.
 
 ## Comandos (na raiz da pasta)
 ```
@@ -22,6 +24,7 @@ Primeira vez: `chrome.mjs --login tiktok`, a criadora entra na conta nessa janel
  "capa": "C:/.../capa.jpg", "quando": "2026-11-20 15:10", "conteudoDeMarca": true, "contaEsperada": "@usuario", "seco": false}
 ```
 - `quando`: `"agora"` ou `"AAAA-MM-DD HH:mm"` em horário de Brasília, com o minuto de 5 em 5 (o TikTok só agenda assim; fora do passo, o kit para antes de abrir o Chrome, com `parou` e código 6, e nunca arredonda). `capa` opcional (sem ela, um quadro do meio do vídeo via ffmpeg). `nomeProduto` até 30 caracteres.
+- **Produto opcional (08/12/2026):** `produtoId` e `nomeProduto` vão sempre juntos. Com os dois, o fluxo de sempre: o produto entra no carrinho antes da legenda. Sem nenhum dos dois, o post sai SEM produto: o kit pula o passo do produto inteiro (o "Add link" nem é aberto), segue com legenda, hashtags, capa, agendamento, checagem e conferência na lista, e a saída traz `produto: "sem produto"`. Só um dos dois é erro de uso (código 2). Exemplo sem produto: `{"arquivo": "C:/.../video.mp4", "legenda": "O que mudou no app esta semana", "hashtags": ["#novidades"], "quando": "agora", "contaEsperada": "@usuario"}`.
 - `seco: true` faz tudo e para antes de Post/Schedule. Use para testar; confira a `foto` da saída.
 
 ## post.json (YouTube, beta)
@@ -29,7 +32,7 @@ Primeira vez: `chrome.mjs --login tiktok`, a criadora entra na conta nessa janel
 
 ## Regras
 1. Sempre passe `contaEsperada`. Se a conta logada não bate, o script para sem postar; não troque de conta sem a criadora pedir.
-2. Produto precisa estar Active e com estoque; senão o script para sem postar (avise a criadora e proponha outro produto).
+2. Com produto, ele precisa estar Active e com estoque; senão o script para sem postar (avise a criadora e proponha outro produto). No post sem produto (sem `produtoId` e `nomeProduto`) esta regra não se aplica: nada é buscado nem conferido no Studio, e a saída diz `produto: "sem produto"`.
 3. O script NUNCA espera a checagem do TikTok terminar (regra final do Santiago, 05/12/2026): clica em Publicar/Agendar, confirma o "Continue to post?" e a checagem segue do lado do TikTok. A checagem é opcional e a creator a liga nas configurações; a máquina da Naper manda `semChecagem: true` para quem NÃO ligou.
    - **A chave da checagem** (desmarcar e repetir, 05/12/2026): fica como a creator escolheu, desligada com `semChecagem` e ligada sem ele. Quem ligou, mas viu a checagem dar erro antes do clique (o limite diário, ou "Something went wrong" no painel), vai com a chave desligada na mesma rodada. O script só mexe na chave se ela for a única na caixa do "Content check lite" e longe do "Disclose post content"; senão, não toca nela, e o post segue como estava. Um diálogo ao mexer na chave nunca é confirmado: Cancel, e os rótulos vão na `checagem` (`chave: …`).
    - **A trava:** se o diálogo não tiver o botão que o script conhece, ele VOLTA a esperar a checagem (até 3 × 14 min, ou `NAPER_FIM_EM`; o primeiro clique não valeu, não duplica) e grava na `checagem` os rótulos dos botões vistos. Depois de confirmar uma vez, nunca um segundo clique. Se a checagem não terminar nessa espera, o rascunho é descartado e a saída diz "a checagem do TikTok não terminou a tempo… nada foi postado".
