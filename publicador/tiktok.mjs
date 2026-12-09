@@ -1,7 +1,12 @@
-// Publica (ou agenda) um post no TikTok Shop pelo TikTok Studio, COM o produto no carrinho.
+// Publica (ou agenda) um post no TikTok pelo TikTok Studio: COM o produto do TikTok Shop no carrinho ou, desde 08/12/2026, SEM produto.
 // Uso: node publicador/tiktok.mjs <post.json> [--porta 9333]
-// post.json: {arquivo, legenda, marca, hashtags, produtoId, nomeProduto, capa?, quando?: "agora"|"AAAA-MM-DD HH:mm" (Brasília),
+// post.json: {arquivo, legenda, marca, hashtags, produtoId?, nomeProduto?, semProduto?: true, capa?, quando?: "agora"|"AAAA-MM-DD HH:mm" (Brasília),
 //             conteudoDeMarca?: true, contaEsperada?: "@usuario", seco?: true}
+// O PRODUTO É OPCIONAL (08/12/2026): os vídeos da própria marca não têm produto do TikTok Shop e saem por este mesmo kit. Com `produtoId` e
+// `nomeProduto` (sempre juntos) = o fluxo de sempre, sem nenhuma mudança. Com `semProduto: true` (o booleano) e sem os dois = post SEM produto: o
+// passo do produto é pulado inteiro e a saída diz `produto: "sem produto"`. O resto é erro de uso, código 2: nem o produto nem o `semProduto` (a
+// TRAVA: faltar o produto não basta, e quem o esqueceu continua barrado), só um dos dois campos, ou o `semProduto` junto do produto. A regra mora
+// em `post.mjs` (pura, com teste).
 // Saída: um JSON com o que foi feito. Código de saída 0 só se o post foi concluído (ou, em "seco", montado até o fim).
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,6 +17,7 @@ import { agendarPorCampos, dataIso, ehDataIso, ehHora, valoresDosCampos } from '
 import { capaSemTravar } from './capa.mjs';
 import { CHECAGEM_PULADA, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, chaveLigada, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, erroDaChecagem, esperaAChecagem, fimDoPrazo, marcarChaveDaChecagem, passoDaChave, sondarChaves, textoDaChave } from './checagem.mjs';
 import { estadoNaLista, exigenciasDaLinha, lerLinhaDoPost, medidaDaLista, procurarRolando, resultadoDaLista, somarRolagens } from './lista.mjs';
+import { SEM_PRODUTO, legendaBate, leituraDoPost } from './post.mjs';
 import { ROTA_DO_POST, leituraDaRede } from './rede.mjs';
 
 const { flags, resto } = args();
@@ -24,11 +30,16 @@ const escRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 if (!resto[0]) fim(2, { ok: false, erro: 'Uso: node publicador/tiktok.mjs <post.json>' });
 let c;
 try { c = JSON.parse(fs.readFileSync(resto[0], 'utf8')); } catch (e) { fim(2, { ok: false, erro: 'Não consegui ler o JSON do post: ' + e.message }); }
-for (const k of ['arquivo', 'legenda', 'produtoId', 'nomeProduto']) if (!c[k]) fim(2, { ok: false, erro: `Falta "${k}" no JSON do post.` });
+// O que falta e o produto opcional (os dois campos, ou o `semProduto: true`) saem da `leituraDoPost` (`post.mjs`); o disco segue conferido aqui, na ordem de sempre.
+const leitura = leituraDoPost(c);
+if (leitura.erro) fim(2, { ok: false, erro: leitura.erro });
+const { comProduto } = leitura;
+c = leitura.post;
+// Sem produto, toda saída deste post diz isso com todas as letras, também a que para antes de postar. Com produto, nada muda na saída.
+if (!comProduto) r.produto = SEM_PRODUTO;
 if (!fs.existsSync(c.arquivo)) fim(2, { ok: false, erro: 'Vídeo não encontrado: ' + c.arquivo });
 if (c.capa && !fs.existsSync(c.capa)) fim(2, { ok: false, erro: 'Capa não encontrada: ' + c.capa });
-c.produtoId = String(c.produtoId);
-if (c.nomeProduto.length > 30) { c.nomeProduto = c.nomeProduto.slice(0, 30); log('nomeProduto cortado em 30 caracteres'); }
+for (const aviso of leitura.avisos) log(aviso);
 const hashtags = (Array.isArray(c.hashtags) ? c.hashtags : String(c.hashtags || '').split(/\s+/)).filter(Boolean).map((t) => (t.startsWith('#') ? t : '#' + t));
 const agendar = !!c.quando && c.quando !== 'agora';
 let alvo = null;
@@ -140,66 +151,74 @@ try {
   await esperar(2500); await fecharAvisos(page); log('vídeo enviado');
 
   // 2) Produto primeiro: precisa estar Active e com estoque.
-  await page.getByText(T.addLink).first().scrollIntoViewIfNeeded().catch(() => {});
-  await page.locator('button').filter({ hasText: T.add }).first().click();
-  await esperar(2000);
-  // O tipo do link: em umas contas a janela vem com "Select" (abre a lista e escolhe "Products"); em outras já vem com
-  // "Products" escolhido (23/11/2026: a conta da Ana — "Add link · Link type · Products · Cancel · Next" — e o clique no
-  // "Select" que não existia derrubava todo post). Já escolhido, segue direto para o "Next".
-  const janelaDoLink = page.locator('[role=dialog]').last();
-  const jaEmProdutos = await janelaDoLink.getByText(T.products).first().isVisible().catch(() => false);
-  const comSelect = await janelaDoLink.getByText(T.select).first().isVisible().catch(() => false);
-  if (comSelect || !jaEmProdutos) {
-    await janelaDoLink.getByText(T.select).click();
-    await esperar(900);
-    await page.getByText(T.products).last().click();
+  // SEM PRODUTO (08/12/2026): o post.json com `semProduto: true` (e sem `produtoId` e `nomeProduto`) pula este passo INTEIRO — o "Add link" nem é
+  // aberto e nada é buscado — e segue da legenda em diante, igual. É o caso dos vídeos da própria marca, que não têm produto do TikTok Shop.
+  if (comProduto) {
+    await page.getByText(T.addLink).first().scrollIntoViewIfNeeded().catch(() => {});
+    await page.locator('button').filter({ hasText: T.add }).first().click();
+    await esperar(2000);
+    // O tipo do link: em umas contas a janela vem com "Select" (abre a lista e escolhe "Products"); em outras já vem com
+    // "Products" escolhido (23/11/2026: a conta da Ana — "Add link · Link type · Products · Cancel · Next" — e o clique no
+    // "Select" que não existia derrubava todo post). Já escolhido, segue direto para o "Next".
+    const janelaDoLink = page.locator('[role=dialog]').last();
+    const jaEmProdutos = await janelaDoLink.getByText(T.products).first().isVisible().catch(() => false);
+    const comSelect = await janelaDoLink.getByText(T.select).first().isVisible().catch(() => false);
+    if (comSelect || !jaEmProdutos) {
+      await janelaDoLink.getByText(T.select).click();
+      await esperar(900);
+      await page.getByText(T.products).last().click();
+      await esperar(700);
+    } else {
+      log('tipo do link já em "Products"');
+    }
+    await page.locator('[role=dialog]').last().getByRole('button', { name: T.next }).click();
+    await esperar(4000);
+    const dlg = page.locator('[role=dialog]').last();
+    const busca = dlg.locator('input[type=text], input:not([type])').first();
+    await busca.fill(c.produtoId); await busca.press('Enter').catch(() => {});
+    // ESPERA A LINHA, NÃO O RELÓGIO (26/11/2026, refeito sobre a main em 03/12): era `esperar(3500)` fixo, e a busca do
+    // Studio que demorasse mais saía como "produto indisponível", com o vídeo já enviado. Agora até 15 s pela linha, e um
+    // respiro para as colunas (status, estoque) desenharem.
+    const linha = dlg.locator('tr, [class*=row]').filter({ hasText: c.produtoId }).first();
+    if (await linha.waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false)) await esperar(800);
+    const textoLinha = (await linha.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+    r.produtoNoSeletor = textoLinha || 'NÃO ENCONTRADO';
+    // TRÊS CAUSAS, TRÊS MOTIVOS: "não achei", "inativo" e "sem estoque" saíam com a MESMA frase, e em 26/11 foram 9 das 24
+    // falhas de 48 h com o produto em estoque nos nossos retratos. Os três começam por "produto indisponível:" (o servidor
+    // classifica por esse começo) e não citam a linha: o texto dela fica em `produtoNoSeletor`, e o motivo vai ao Discord.
+    // E o estoque NÃO LIDO não barra mais: o número vem de um regex preso ao formato da linha (`R$ <preço> <estoque>`);
+    // lido e zero = sem estoque; não lido = segue, porque a linha diz "Active", o sinal de disponibilidade do TikTok.
+    const pararPeloProduto = async (causa) => {
+      await dlg.getByRole('button', { name: T.cancel }).click().catch(() => {}); await esperar(1000);
+      await descartar(page);
+      await parar(5, { ok: false, parou: `produto indisponível: ${causa}: nada foi postado` });
+    };
+    if (!textoLinha) await pararPeloProduto('não achei o produto na busca do Studio (a linha dele não veio em 15 s)');
+    // Sem letra antes: o `/Active|Ativo/i` de antes casava com "Inactive" e "Inativo" (e o inativo passava por ativo).
+    if (!/(?<![a-z])(active|ativo)/i.test(textoLinha)) await pararPeloProduto('o produto não está ativo no Studio');
+    const lido = (textoLinha.match(/R\$ [\d.,]+\s+(\d[\d.]*)\s/) || [])[1];
+    if (lido !== undefined && Number(lido.replace(/\./g, '')) === 0) await pararPeloProduto('o produto está sem estoque no Studio');
+    if (lido === undefined) log('estoque não lido na linha do produto; sigo porque ela diz Active');
+    const marca = linha.locator('input[type=radio], input[type=checkbox], [role=radio], [role=checkbox], label').first();
+    if (await marca.count()) await marca.click({ force: true }); else await linha.click();
     await esperar(700);
+    await dlg.getByRole('button', { name: T.next }).click(); await esperar(2500);
+    const d2 = page.locator('[role=dialog]').last();
+    await d2.locator('input, textarea').first().fill(c.nomeProduto); await esperar(400);
+    await d2.getByRole('button', { name: T.add }).click(); await esperar(2500);
+    r.produtoNoPost = (await page.getByText(T.addLink).first().locator('xpath=ancestor::div[2]').innerText().catch(() => '')).replace(/\s+/g, ' ').replace(/Add link Add|Adicionar link Adicionar/i, '').trim() || c.nomeProduto;
+    log('produto no carrinho: ' + r.produtoNoPost);
   } else {
-    log('tipo do link já em "Products"');
+    log('sem produto: o passo do produto foi pulado (o post.json pede semProduto: true)');
   }
-  await page.locator('[role=dialog]').last().getByRole('button', { name: T.next }).click();
-  await esperar(4000);
-  const dlg = page.locator('[role=dialog]').last();
-  const busca = dlg.locator('input[type=text], input:not([type])').first();
-  await busca.fill(c.produtoId); await busca.press('Enter').catch(() => {});
-  // ESPERA A LINHA, NÃO O RELÓGIO (26/11/2026, refeito sobre a main em 03/12): era `esperar(3500)` fixo, e a busca do
-  // Studio que demorasse mais saía como "produto indisponível", com o vídeo já enviado. Agora até 15 s pela linha, e um
-  // respiro para as colunas (status, estoque) desenharem.
-  const linha = dlg.locator('tr, [class*=row]').filter({ hasText: c.produtoId }).first();
-  if (await linha.waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false)) await esperar(800);
-  const textoLinha = (await linha.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
-  r.produtoNoSeletor = textoLinha || 'NÃO ENCONTRADO';
-  // TRÊS CAUSAS, TRÊS MOTIVOS: "não achei", "inativo" e "sem estoque" saíam com a MESMA frase, e em 26/11 foram 9 das 24
-  // falhas de 48 h com o produto em estoque nos nossos retratos. Os três começam por "produto indisponível:" (o servidor
-  // classifica por esse começo) e não citam a linha: o texto dela fica em `produtoNoSeletor`, e o motivo vai ao Discord.
-  // E o estoque NÃO LIDO não barra mais: o número vem de um regex preso ao formato da linha (`R$ <preço> <estoque>`);
-  // lido e zero = sem estoque; não lido = segue, porque a linha diz "Active", o sinal de disponibilidade do TikTok.
-  const pararPeloProduto = async (causa) => {
-    await dlg.getByRole('button', { name: T.cancel }).click().catch(() => {}); await esperar(1000);
-    await descartar(page);
-    await parar(5, { ok: false, parou: `produto indisponível: ${causa}: nada foi postado` });
-  };
-  if (!textoLinha) await pararPeloProduto('não achei o produto na busca do Studio (a linha dele não veio em 15 s)');
-  // Sem letra antes: o `/Active|Ativo/i` de antes casava com "Inactive" e "Inativo" (e o inativo passava por ativo).
-  if (!/(?<![a-z])(active|ativo)/i.test(textoLinha)) await pararPeloProduto('o produto não está ativo no Studio');
-  const lido = (textoLinha.match(/R\$ [\d.,]+\s+(\d[\d.]*)\s/) || [])[1];
-  if (lido !== undefined && Number(lido.replace(/\./g, '')) === 0) await pararPeloProduto('o produto está sem estoque no Studio');
-  if (lido === undefined) log('estoque não lido na linha do produto; sigo porque ela diz Active');
-  const marca = linha.locator('input[type=radio], input[type=checkbox], [role=radio], [role=checkbox], label').first();
-  if (await marca.count()) await marca.click({ force: true }); else await linha.click();
-  await esperar(700);
-  await dlg.getByRole('button', { name: T.next }).click(); await esperar(2500);
-  const d2 = page.locator('[role=dialog]').last();
-  await d2.locator('input, textarea').first().fill(c.nomeProduto); await esperar(400);
-  await d2.getByRole('button', { name: T.add }).click(); await esperar(2500);
-  r.produtoNoPost = (await page.getByText(T.addLink).first().locator('xpath=ancestor::div[2]').innerText().catch(() => '')).replace(/\s+/g, ' ').replace(/Add link Add|Adicionar link Adicionar/i, '').trim() || c.nomeProduto;
-  log('produto no carrinho: ' + r.produtoNoPost);
 
   // 3) Legenda: texto + @marca (da lista) + hashtags (da lista), para virarem entidades de verdade.
   const ed = page.locator('.public-DraftEditor-content').first();
   await ed.scrollIntoViewIfNeeded();
   await ed.click(); await page.keyboard.press('Control+A'); await page.keyboard.press('Backspace'); await esperar(400);
-  await page.keyboard.type(c.legenda + ' ', { delay: 25 });
+  // Quebra de linha do Windows (CRLF) vira LF antes de digitar: o \r também é digitado como Enter, e cada linha em branco sairia
+  // dobrada (lote do @naper.ai de 08/12/2026, legenda montada no Windows).
+  await page.keyboard.type(c.legenda.replace(/\r\n?/g, '\n') + ' ', { delay: 25 });
   const marcaNome = (c.marca || '').replace(/^@/, '');
   if (marcaNome) {
     await page.keyboard.type('@' + marcaNome, { delay: 140 });
@@ -212,12 +231,21 @@ try {
   }
   r.hashtags = [];
   for (const t of hashtags) {
-    await page.keyboard.type(' ' + t, { delay: 110 }); await esperar(2500);
+    await page.keyboard.type(' ' + t, { delay: 110 });
     const sug = page.locator('div, span').filter({ hasText: new RegExp('^#?' + escRx(t.replace('#', '')) + '$', 'i') });
+    // A sugestão é a da LISTA, nunca o próprio texto da hashtag dentro do editor (08/12/2026, ensaio do @naper.ai): o "#awin" recém-digitado
+    // casa com a mesma busca, e o clique nele pôs o cursor no meio da palavra; as hashtags seguintes entraram ali dentro e o fim da
+    // legenda sumiu. A lista pode demorar: tenta por até 6 s.
     let ok = false;
-    for (let i = (await sug.count()) - 1; i >= 0; i--) {
-      const s = sug.nth(i);
-      if (await s.isVisible().catch(() => false)) { const box = await s.boundingBox(); if (box && box.y > 380) { await s.click(); ok = true; break; } }
+    for (let tent = 0; tent < 6 && !ok; tent++) {
+      await esperar(tent === 0 ? 2500 : 700);
+      for (let i = (await sug.count()) - 1; i >= 0; i--) {
+        const s = sug.nth(i);
+        if (!(await s.isVisible().catch(() => false))) continue;
+        if (await s.evaluate((el) => !!el.closest('[contenteditable="true"], .public-DraftEditor-content')).catch(() => true)) continue;
+        const box = await s.boundingBox();
+        if (box && box.y > 380) { await s.click(); ok = true; break; }
+      }
     }
     if (!ok) await page.keyboard.press('Escape').catch(() => {});
     r.hashtags.push({ tag: t, escolhidaNaLista: ok });
@@ -227,6 +255,18 @@ try {
   r.entidades = ((await ed.innerHTML()).match(/class="mention"/g) || []).length;
   r.entidadesEsperadas = (marcaNome ? 1 : 0) + hashtags.length;
   if (r.entidades < r.entidadesEsperadas) log(`ATENÇÃO: só ${r.entidades} de ${r.entidadesEsperadas} menções/hashtags viraram entidades`);
+  // A legenda que ficou no editor tem de ser a pedida, palavra por palavra (sem contar espaços, quebras de linha nem maiúsculas: `legendaBate`,
+  // em `post.mjs`). Se não for, nada é postado: uma legenda embaralhada no ar é pior que post nenhum. O vídeo já subiu, então o rascunho é
+  // DESCARTADO antes de parar (como no produto indisponível): sem isso sobrava na conta um rascunho com o vídeo, e a repetição enviava outro.
+  // Código próprio, o 11 (o 6 é a parada do agendamento); o servidor e o operário classificam pela frase do `parou`, que começa sempre igual.
+  const pedida = [c.legenda, marcaNome ? '@' + marcaNome : '', ...hashtags].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+  r.legendaConfere = legendaBate(r.descricao, pedida);
+  if (!r.legendaConfere) {
+    r.foto = await foto('legenda-diferente.png');
+    await page.keyboard.press('Escape').catch(() => {}); await esperar(500);
+    await descartar(page);
+    await parar(11, { ok: false, parou: 'a legenda no editor do TikTok não bate com a pedida (ver "descricao"): o rascunho foi descartado. Nada foi postado.', legendaPedida: pedida });
+  }
   log('etapa: legenda escrita');
 
   // 4) Capa: a da criadora, ou um quadro do meio do vídeo (ffmpeg).
@@ -240,10 +280,11 @@ try {
   }
   log('etapa: capa');
 
-  // 5) Conteúdo de marca.
+  // 5) Conteúdo de marca. Só com `true`, o booleano (08/12/2026), que é o que o README sempre mostrou e o que o operário da Naper manda: antes,
+  // qualquer valor ligado marcava as duas chaves, até o texto "false".
   const mais = page.getByText(T.showMore).first();
   if (await mais.isVisible().catch(() => false)) { await mais.click(); await esperar(1200); }
-  if (c.conteudoDeMarca) {
+  if (c.conteudoDeMarca === true) {
     const sw = page.getByText(T.disclose).first().locator('xpath=ancestor::div[1]').locator('[role=switch], input[type=checkbox]').first();
     if (await sw.count()) await sw.click({ force: true });
     else await page.getByText(T.disclose).first().locator('xpath=following::*[@role="switch" or self::input][1]').click({ force: true });
