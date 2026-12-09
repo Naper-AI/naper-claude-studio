@@ -17,7 +17,7 @@ import { agendarPorCampos, dataIso, ehDataIso, ehHora, valoresDosCampos } from '
 import { capaSemTravar } from './capa.mjs';
 import { CHECAGEM_PULADA, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, chaveLigada, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, erroDaChecagem, esperaAChecagem, fimDoPrazo, marcarChaveDaChecagem, passoDaChave, sondarChaves, textoDaChave } from './checagem.mjs';
 import { estadoNaLista, exigenciasDaLinha, lerLinhaDoPost, medidaDaLista, procurarRolando, resultadoDaLista, somarRolagens } from './lista.mjs';
-import { SEM_PRODUTO, leituraDoPost } from './post.mjs';
+import { SEM_PRODUTO, legendaBate, leituraDoPost } from './post.mjs';
 import { ROTA_DO_POST, leituraDaRede } from './rede.mjs';
 
 const { flags, resto } = args();
@@ -255,14 +255,17 @@ try {
   r.entidades = ((await ed.innerHTML()).match(/class="mention"/g) || []).length;
   r.entidadesEsperadas = (marcaNome ? 1 : 0) + hashtags.length;
   if (r.entidades < r.entidadesEsperadas) log(`ATENÇÃO: só ${r.entidades} de ${r.entidadesEsperadas} menções/hashtags viraram entidades`);
-  // A legenda que ficou no editor tem de ser a pedida, palavra por palavra (sem contar espaços e quebras de linha). Se não for, nada
-  // é postado: uma legenda embaralhada no ar é pior que post nenhum.
-  const soPalavras = (s) => s.replace(/\s+/g, ' ').trim();
-  const pedida = soPalavras([c.legenda, marcaNome ? '@' + marcaNome : '', ...hashtags].filter(Boolean).join(' '));
-  r.legendaConfere = soPalavras(r.descricao) === pedida;
+  // A legenda que ficou no editor tem de ser a pedida, palavra por palavra (sem contar espaços, quebras de linha nem maiúsculas: `legendaBate`,
+  // em `post.mjs`). Se não for, nada é postado: uma legenda embaralhada no ar é pior que post nenhum. O vídeo já subiu, então o rascunho é
+  // DESCARTADO antes de parar (como no produto indisponível): sem isso sobrava na conta um rascunho com o vídeo, e a repetição enviava outro.
+  // Código próprio, o 11 (o 6 é a parada do agendamento); o servidor e o operário classificam pela frase do `parou`, que começa sempre igual.
+  const pedida = [c.legenda, marcaNome ? '@' + marcaNome : '', ...hashtags].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+  r.legendaConfere = legendaBate(r.descricao, pedida);
   if (!r.legendaConfere) {
     r.foto = await foto('legenda-diferente.png');
-    await parar(6, { ok: false, parou: 'a legenda no editor do TikTok não bate com a pedida (ver "descricao"). Nada foi postado.', legendaPedida: pedida });
+    await page.keyboard.press('Escape').catch(() => {}); await esperar(500);
+    await descartar(page);
+    await parar(11, { ok: false, parou: 'a legenda no editor do TikTok não bate com a pedida (ver "descricao"): o rascunho foi descartado. Nada foi postado.', legendaPedida: pedida });
   }
   log('etapa: legenda escrita');
 

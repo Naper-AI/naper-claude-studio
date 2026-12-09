@@ -12,7 +12,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { OS_DOIS_JUNTOS, SE_CONTRADIZEM, SEM_PRODUTO, SEM_PRODUTO_PEDE, SO_O_BOOLEANO, leituraDoPost } from '../post.mjs';
+import { OS_DOIS_JUNTOS, SE_CONTRADIZEM, SEM_PRODUTO, SEM_PRODUTO_PEDE, SO_O_BOOLEANO, legendaBate, leituraDoPost } from '../post.mjs';
 
 const TIKTOK = fileURLToPath(new URL('../tiktok.mjs', import.meta.url));
 
@@ -181,4 +181,21 @@ test('o kit, com a trava malfeita, a trava junto do produto, meio produto ou sem
   assert.deepEqual([soNome.status, soNome.saida.ok, soNome.saida.erro], [2, false, `Falta "produtoId" no JSON do post. ${OS_DOIS_JUNTOS}`]);
   const semLegenda = await rodarOKit({ legenda: '', ...PRODUTO });
   assert.deepEqual([semLegenda.status, semLegenda.saida.erro], [2, 'Falta "legenda" no JSON do post.']);
+});
+
+// A conferência da legenda (08/12/2026, revisão da Tecnologia no #29): a hashtag e a @marca vêm da lista do TikTok, que escreve do jeito dela.
+test('🔑 a legenda: a caixa da lista do TikTok não barra (#CalcaJeans pedida e #calcajeans no editor; @Marca e @marca)', () => {
+  const pedida = 'A calça que mais vendeu @Marca #CalcaJeans #moda';
+  assert.equal(legendaBate('A calça que mais vendeu @marca #calcajeans #moda', pedida), true);
+  assert.equal(legendaBate('a calça QUE mais vendeu\n\n@MARCA   #CALCAJEANS #Moda ', pedida), true);
+});
+
+test('a legenda embaralhada, a que perdeu o fim e a letra trocada continuam barradas', () => {
+  const pedida = 'A calça que mais vendeu #calcajeans #moda';
+  // A hashtag seguinte entrou no meio da anterior (o clique no texto do editor, ensaio de 08/12/2026).
+  assert.equal(legendaBate('A calça que mais vendeu #calc#modaajeans', pedida), false);
+  assert.equal(legendaBate('A calça que mais vendeu #calcajeans', pedida), false);
+  assert.equal(legendaBate('A calca que mais vendeu #calcajeans #moda', pedida), false);
+  assert.equal(legendaBate('', pedida), false);
+  assert.equal(legendaBate(undefined, ''), true);
 });

@@ -26,6 +26,17 @@ export const OS_DOIS_JUNTOS = '"produtoId" e "nomeProduto" vão sempre juntos: m
 /** A trava que veio junto do produto. */
 export const SE_CONTRADIZEM = '"semProduto": true junto de "produtoId" ou "nomeProduto": os dois pedidos se contradizem. Tire o produto para postar sem ele, ou tire o "semProduto" para postar com o produto no carrinho.';
 
+/**
+ * A legenda do editor bate com a pedida? Palavra por palavra, sem contar espaços, quebras de linha nem MAIÚSCULAS (08/12/2026, revisão da
+ * Tecnologia no #29): a hashtag e a @marca são escolhidas na lista do TikTok, que busca sem diferenciar maiúsculas e escreve do jeito dela. Por
+ * isso "#CalcaJeans" pedida e "#calcajeans" da lista são a mesma. A legenda embaralhada (uma hashtag dentro da outra, o fim que sumiu) e a letra
+ * trocada (acento incluído) continuam barradas. Pura.
+ */
+export function legendaBate(noEditor, pedida) {
+  const soPalavras = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+  return soPalavras(noEditor) === soPalavras(pedida);
+}
+
 /** A trava que veio ligada, mas não como o booleano. */
 export const SO_O_BOOLEANO = '"semProduto" deve ser true, o booleano (sem aspas): o texto "true" e o número 1 não valem.';
 
