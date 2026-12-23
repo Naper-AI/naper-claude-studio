@@ -1,7 +1,7 @@
 // Publica (ou agenda) um post no TikTok pelo TikTok Studio: COM o produto do TikTok Shop no carrinho ou, desde 08/12/2026, SEM produto.
 // Uso: node publicador/tiktok.mjs <post.json> [--porta 9333]
 // post.json: {arquivo, legenda, marca, hashtags, produtoId?, nomeProduto?, semProduto?: true, capa?, quando?: "agora"|"AAAA-MM-DD HH:mm" (Brasília),
-//             conteudoDeMarca?: true, contaEsperada?: "@usuario", seco?: true}
+//             conteudoDeMarca?: true, conteudoIA?: true, contaEsperada?: "@usuario", seco?: true}
 // O PRODUTO É OPCIONAL (08/12/2026): os vídeos da própria marca não têm produto do TikTok Shop e saem por este mesmo kit. Com `produtoId` e
 // `nomeProduto` (sempre juntos) = o fluxo de sempre, sem nenhuma mudança. Com `semProduto: true` (o booleano) e sem os dois = post SEM produto: o
 // passo do produto é pulado inteiro e a saída diz `produto: "sem produto"`. O resto é erro de uso, código 2: nem o produto nem o `semProduto` (a
@@ -17,6 +17,7 @@ import { agendarPorCampos, dataIso, ehDataIso, ehHora, valoresDosCampos } from '
 import { capaSemTravar } from './capa.mjs';
 import { CHECAGEM_PULADA, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, chaveLigada, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, erroDaChecagem, esperaAChecagem, fimDoPrazo, marcarChaveDaChecagem, passoDaChave, sondarChaves, textoDaChave } from './checagem.mjs';
 import { estadoNaLista, exigenciasDaLinha, lerLinhaDoPost, medidaDaLista, procurarRolando, resultadoDaLista, somarRolagens } from './lista.mjs';
+import { marcarChaveDoAvisoIA, paradaDoAvisoIA, passoDoAvisoIA, pedeAvisoIA } from './aviso-ia.mjs';
 import { SEM_PRODUTO, legendaBate, leituraDoPost } from './post.mjs';
 import { ROTA_DO_POST, leituraDaRede } from './rede.mjs';
 
@@ -56,6 +57,8 @@ if (agendar) {
 r.video = path.basename(c.arquivo);
 
 const MESES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MESES_PT = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const MESES_LONGO_PT = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 const MESES_LONGO = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 const rx = (...ts) => new RegExp('^\\s*(' + ts.join('|') + ')\\s*$', 'i');
 // Textos do TikTok Studio em inglês (?lang=en); alternativas em português quando conhecidas.
@@ -64,14 +67,14 @@ const T = {
   addLink: /Add link|Adicionar link/i,
   add: rx('\\+?\\s*Add', 'Adicionar'), next: rx('Next', 'Avançar', 'Próximo'), cancel: rx('Cancel', 'Cancelar'),
   select: rx('Select', 'Selecionar'), products: rx('Products', 'Produtos'),
-  discard: rx('Discard', 'Descartar'), save: rx('Save', 'Salvar'), post: rx('Post', 'Publicar'), schedule: rx('Schedule', 'Agendar'),
+  discard: rx('Discard', 'Descartar'), save: rx('Save', 'Salvar'), post: rx('Post', 'Publicar'), schedule: rx('Schedule', 'Agendar', 'Programar'),
   editCover: /Edit cover|Editar capa/i, uploadCover: /Upload cover|Enviar capa|Carregar capa/i,
-  showMore: rx('Show more', 'Mostrar mais'), disclose: /Disclose post content|Divulgar conte[uú]do/i, branded: /Branded content|Conte[uú]do de marca/i,
+  showMore: rx('Show more', 'Mostrar mais', 'Exibir mais'), disclose: /Disclose post content|Divulgar conte[uú]do/i, branded: /Branded content|Conte[uú]do de marca/i,
   checking: /Checking in progress|Verificação em andamento|Verificando/i, checkLite: /Content check lite|Verifica[cç][aã]o de conte[uú]do/i,
   limiteChecagem: /reached your check limit|limite de verifica/i,
   // O botão que confirma o "Continue to post?" (o kit nunca espera a checagem: confirma e segue).
   continuar: rx('Post', 'Post now', 'Post anyway', 'Continue', 'Publicar', 'Publicar agora', 'Continuar', 'Postar'),
-  quemVe: /Who can see this post|Quem pode ver/i, quando: /When to post|Quando postar/i,
+  quemVe: /Who can see this post|Quem pode ver/i, quando: /When to post|Quando postar|Quando publicar/i,
 };
 
 let browser; let ctx; let page;
@@ -293,16 +296,49 @@ try {
     await bc.locator('xpath=preceding::input[@type="checkbox"][1]').click({ force: true }); await esperar(1200);
     r.conteudoDeMarca = await bc.locator('xpath=ancestor::*[.//input[@type="checkbox"]][1]//input[@type="checkbox"]').first().isChecked().catch(() => null);
   }
+  // 5b) Aviso de conteúdo gerado por IA (23/12/2026). Só com `conteudoIA: true`, o booleano; sem ele nada disto roda. Liga a chave, confirma um eventual
+  // diálogo e LÊ A CHAVE DE VOLTA: se não achou, não ligou ou não deu para ler, o rascunho é descartado e nada é postado (código 12).
+  const lerAvisoIA = async () => passoDoAvisoIA(await page.evaluate(marcarChaveDoAvisoIA).catch(() => ({ achou: false })));
+  const pararSemAvisoIA = async (motivo) => {
+    r.avisoIA = 'não ligado: ' + motivo; r.foto = await foto('aviso-ia.png');
+    await page.keyboard.press('Escape').catch(() => {}); await esperar(500);
+    await descartar(page);
+    await parar(12, { ok: false, parou: paradaDoAvisoIA(motivo) });
+  };
+  if (pedeAvisoIA(c)) {
+    const mais2 = page.getByText(T.showMore).first();
+    if (await mais2.isVisible().catch(() => false)) { await mais2.click(); await esperar(1200); }
+    let passo = await lerAvisoIA();
+    if (passo === 'nao-achou') await pararSemAvisoIA('a chave não foi encontrada ou não deu para ler o estado');
+    if (passo === 'clicar') {
+      await page.locator('[data-naper-chave="ia"]').first().scrollIntoViewIfNeeded().catch(() => {});
+      await page.locator('[data-naper-chave="ia"]').first().click({ force: true }).catch(() => {}); await esperar(1500);
+      // Um diálogo ao ligar: confirma pelo botão que liga/entende; os rótulos vistos ficam na saída.
+      const dialogo = page.locator('[role=dialog]').last();
+      if (await dialogo.isVisible().catch(() => false)) {
+        const rotulos = await dialogo.getByRole('button').allInnerTexts().catch(() => []);
+        r.avisoIADialogo = (await dialogo.innerText().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 160) + ' [' + rotulos.map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' | ') + ']';
+        const ok = dialogo.getByRole('button', { name: rx('Turn on', 'Confirm', 'OK', 'Got it', 'Agree', 'Ativar', 'Confirmar', 'Entendi', 'Concordar', 'Ligar') }).first();
+        if (await ok.isVisible().catch(() => false)) { await ok.click().catch(() => {}); await esperar(1500); }
+      }
+      passo = await lerAvisoIA();
+    }
+    if (passo !== 'ja-esta') await pararSemAvisoIA('a chave não ficou ligada depois do clique');
+    r.avisoIA = 'ligado (lido de volta)';
+    log('aviso de conteúdo gerado por IA ligado e lido de volta');
+  }
   log('etapa: opções');
 
   // 6) Quando.
   if (agendar) {
     await page.getByText(T.schedule).first().click(); await esperar(1800); await fecharAvisos(page);
     const alvoTxt = `${MESES[alvo.mes - 1]} ${alvo.dia}, ${alvo.ano}`;
+    // A tela em português (23/12/2026, conta do @naper.ai): "23 de dez de 2026", calendário "Dezembro 2026" e dias em `.DatePicker__day`.
+    const alvoTxtPt = `${alvo.dia} de ${MESES_PT[alvo.mes - 1]} de ${alvo.ano}`;
     // naper-remendo-campos (26/11/2026): a variante NOVA do TikTok Studio usa CAMPOS de formulário ("2026-11-26", "19:35") e um
     // seletor de hora de duas colunas sem nome acessível (ver agenda-campos.mjs). A antiga (texto "Nov 26, 2026" e opções "Hours 21")
     // segue no else, como era. Quem decide é a própria tela: há campo HH:MM na seção "When to post"?
-    const secaoQuando = page.getByText(rx('When to post', 'Quando postar')).first().locator('xpath=ancestor::div[2]');
+    const secaoQuando = page.getByText(rx('When to post', 'Quando postar', 'Quando publicar')).first().locator('xpath=ancestor::div[2]');
     if ((await valoresDosCampos(secaoQuando)).some(ehHora)) {
       const a = await agendarPorCampos(page, secaoQuando, alvo, { esperar });
       if (!a.ok) { r.foto = await foto('agendamento-campos.png'); await parar(6, { ok: false, parou: a.motivo }); }
@@ -314,19 +350,21 @@ try {
       r.agendamento = `${dataNoCampo} ${horaNoCampo}`.trim();
       r.agendamentoConfere = dataNoCampo === dataIso(alvo) && horaNoCampo === `${alvo.hh}:${alvo.mm}`;
     } else {
-      const campoData = page.getByText(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/).first();
+      const campoData = page.getByText(/^([A-Z][a-z]{2} \d{1,2}, \d{4}|\d{1,2} de [a-zç]{3,4}\.? de \d{4})$/i).first();
       if (await campoData.count()) {
         const atual = (await campoData.innerText()).trim();
-        if (atual !== alvoTxt) {
+        if (atual !== alvoTxt && atual !== alvoTxtPt) {
           await campoData.click(); await esperar(1000);
           for (let i = 0; i < 14; i++) {
             const cab = (await page.locator('[class*=calendar], [role=dialog], [role=grid]').allInnerTexts().catch(() => [])).join(' ').toLowerCase();
-            if (cab.includes(MESES_LONGO[alvo.mes - 1]) && cab.includes(String(alvo.ano))) break;
-            const prox = page.locator('[class*=arrow-right], [class*=next], [aria-label*=ext]').last();
+            if ((cab.includes(MESES_LONGO[alvo.mes - 1]) || cab.includes(MESES_LONGO_PT[alvo.mes - 1])) && cab.includes(String(alvo.ano))) break;
+            const prox = (await page.locator('.DatePicker__nav[aria-label*=ext], .DatePicker__nav[aria-label*=róx]').count()) ? page.locator('.DatePicker__nav[aria-label*=ext], .DatePicker__nav[aria-label*=róx]').last() : page.locator('[class*=arrow-right], [class*=next], [aria-label*=ext]').last();
             if (!(await prox.count())) break;
             await prox.click().catch(() => {}); await esperar(500);
           }
-          await page.locator('[class*=calendar] [class*=day], [role=gridcell]').filter({ hasText: new RegExp('^' + alvo.dia + '$') }).first().click().catch(() => {});
+          const dias = page.locator('[class*=calendar] [class*=day], [role=gridcell], .DatePicker__day').filter({ hasText: new RegExp('^' + alvo.dia + '$') });
+          // Na grade os dias do mês vizinho aparecem nas pontas (29 e 30 do mês anterior no começo, 1 e 2 do seguinte no fim).
+          await (alvo.dia >= 20 ? dias.last() : dias.first()).click().catch(() => {});
           await esperar(900);
         }
       }
@@ -344,13 +382,15 @@ try {
       const m = page.getByRole('option', { name: 'Minutes ' + alvo.mm }); await m.scrollIntoViewIfNeeded(); await m.click(); await esperar(900);
       await page.getByText(T.quemVe).first().click().catch(() => {}); await esperar(700);
       r.agendamento = (await page.getByText(T.quando).first().locator('xpath=ancestor::div[3]').innerText().catch(() => '')).replace(/\s+/g, ' ').replace(/When to post Now Schedule /i, '').trim();
-      r.agendamentoConfere = r.agendamento.includes(alvoTxt) && r.agendamento.includes(`${alvo.hh}:${alvo.mm}`);
+      r.agendamentoConfere = (r.agendamento.includes(alvoTxt) || r.agendamento.includes(alvoTxtPt)) && r.agendamento.includes(`${alvo.hh}:${alvo.mm}`);
     }
     if (!r.agendamentoConfere) { r.foto = await foto('agendamento-errado.png'); await parar(6, { ok: false, parou: `o agendamento no TikTok ("${r.agendamento}") não bate com o pedido (${c.quando}). Nada foi postado.` }); }
   } else r.agendamento = 'agora';
   r.quemVe = await page.getByText(T.quemVe).first().locator('xpath=following::*[1]').innerText().catch(() => '?');
   const botao = page.locator('button').filter({ hasText: agendar ? T.schedule : T.post }).first();
   r.botao = await botao.innerText().catch(() => '?');
+  // A chave de IA lida DE NOVO na conferência final, já com o agendamento montado: nada de postar com ela caída.
+  if (pedeAvisoIA(c) && (await lerAvisoIA()) !== 'ja-esta') await pararSemAvisoIA('a chave se desligou antes do clique final');
   r.foto = await foto('conferencia.png');
   log('etapa: horário e conferência');
 
