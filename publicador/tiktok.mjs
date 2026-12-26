@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { args, porta as qualPorta, conectar, esperar, motivoDoMinutoFora, sessaoDoTikTok } from './comum.mjs';
-import { agendarPorCampos, dataIso, ehDataIso, ehHora, valoresDosCampos } from './agenda-campos.mjs';
+import { agendarPorCampos, escolherDataPorTexto, dataIso, ehDataIso, ehHora, valoresDosCampos } from './agenda-campos.mjs';
 import { capaSemTravar } from './capa.mjs';
 import { CHECAGEM_PULADA, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, chaveLigada, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, erroDaChecagem, esperaAChecagem, fimDoPrazo, marcarChaveDaChecagem, passoDaChave, sondarChaves, textoDaChave } from './checagem.mjs';
 import { estadoNaLista, exigenciasDaLinha, lerLinhaDoPost, medidaDaLista, procurarRolando, resultadoDaLista, somarRolagens } from './lista.mjs';
@@ -56,7 +56,6 @@ if (agendar) {
 r.video = path.basename(c.arquivo);
 
 const MESES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const MESES_LONGO = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 const rx = (...ts) => new RegExp('^\\s*(' + ts.join('|') + ')\\s*$', 'i');
 // Textos do TikTok Studio em inglês (?lang=en); alternativas em português quando conhecidas.
 const T = {
@@ -314,22 +313,7 @@ try {
       r.agendamento = `${dataNoCampo} ${horaNoCampo}`.trim();
       r.agendamentoConfere = dataNoCampo === dataIso(alvo) && horaNoCampo === `${alvo.hh}:${alvo.mm}`;
     } else {
-      const campoData = page.getByText(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/).first();
-      if (await campoData.count()) {
-        const atual = (await campoData.innerText()).trim();
-        if (atual !== alvoTxt) {
-          await campoData.click(); await esperar(1000);
-          for (let i = 0; i < 14; i++) {
-            const cab = (await page.locator('[class*=calendar], [role=dialog], [role=grid]').allInnerTexts().catch(() => [])).join(' ').toLowerCase();
-            if (cab.includes(MESES_LONGO[alvo.mes - 1]) && cab.includes(String(alvo.ano))) break;
-            const prox = page.locator('[class*=arrow-right], [class*=next], [aria-label*=ext]').last();
-            if (!(await prox.count())) break;
-            await prox.click().catch(() => {}); await esperar(500);
-          }
-          await page.locator('[class*=calendar] [class*=day], [role=gridcell]').filter({ hasText: new RegExp('^' + alvo.dia + '$') }).first().click().catch(() => {});
-          await esperar(900);
-        }
-      }
+      await escolherDataPorTexto(page, alvo, { esperar });
       /* naper-remendo-hora */ const campoHora = page.getByText(/^\d{2}:\d{2}$/).first();
       /* naper-remendo-hora */ const controleHora = campoHora.locator('xpath=ancestor-or-self::*[self::button or @role="combobox" or @role="button" or contains(@class,"elect")][1]');
       /* naper-remendo-hora */ const listaAbriu = async () => (await page.getByRole('option', { name: 'Hours ' + alvo.hh }).count()) > 0;

@@ -26,7 +26,15 @@ export const ehDataIso = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v);
 /** A data do pedido no formato que a variante nova mostra no campo. */
 export const dataIso = (alvo) => `${alvo.ano}-${String(alvo.mes).padStart(2, '0')}-${String(alvo.dia).padStart(2, '0')}`;
 
+const MESES_CURTO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MESES_LONGO = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+
+/**
+ * A CÉLULA DO DIA NO MÊS PEDIDO (26/12/2026). A grade de um mês mostra também os dias vizinhos: dezembro de 2026 abre com o 29 e o 30 de novembro e fecha com o 1 e o 2 de
+ * janeiro. O kit clicava no primeiro "29" da grade, o de novembro: a data não mudava, a conferência recusava, e nenhum agendamento para 29 ou 30 de dezembro saía. O número que se
+ * repete só pode ser do fim do mês anterior (no máximo 6 dias, do 23 em diante: o do mês pedido vem por último) ou do começo do seguinte (o do mês pedido vem primeiro).
+ */
+export const celulaDoMes = (celulas, dia) => (dia > 22 ? celulas.last() : celulas.first());
 
 /**
  * Preenche data e hora na variante de CAMPOS. `secao` é o bloco da seção "When to post" (onde estão os campos).
@@ -55,7 +63,7 @@ export async function agendarPorCampos(page, secao, alvo, { esperar = (ms) => ne
       // As duas setas do cabeçalho: a primeira volta, a ÚLTIMA avança (o agendamento é sempre para frente).
       await cal.locator('.month-header-wrapper .arrow').last().click().catch(() => {}); await esperar(500);
     }
-    await cal.locator('.day-span-container').filter({ hasText: new RegExp(`^${alvo.dia}$`) }).first().click().catch(() => {});
+    await celulaDoMes(cal.locator('.day-span-container').filter({ hasText: new RegExp(`^${alvo.dia}$`) }), alvo.dia).click().catch(() => {});
     await esperar(900);
   }
 
@@ -83,4 +91,24 @@ export async function agendarPorCampos(page, secao, alvo, { esperar = (ms) => ne
   const data = valores.find(ehDataIso) ?? '';
   const hora = valores.find(ehHora) ?? '';
   return { ok: true, agendamento: `${data} ${hora}`.trim(), confere: data === alvoIso && hora === alvoHora };
+}
+
+/**
+ * A data na tela ANTIGA: o texto ("Dec 26, 2026") que abre o calendário. Morava no `tiktok.mjs`; veio para cá para ter teste. Sem o texto na tela, ou já no dia pedido, não faz nada.
+ * Não devolve nada: a conferência do `tiktok.mjs` lê o que ficou na tela e recusa se não for o pedido.
+ */
+export async function escolherDataPorTexto(page, alvo, { esperar = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  const campoData = page.getByText(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/).first();
+  if (!(await campoData.count())) return;
+  if ((await campoData.innerText()).trim() === `${MESES_CURTO[alvo.mes - 1]} ${alvo.dia}, ${alvo.ano}`) return;
+  await campoData.click(); await esperar(1000);
+  for (let i = 0; i < 14; i++) {
+    const cab = (await page.locator('[class*=calendar], [role=dialog], [role=grid]').allInnerTexts().catch(() => [])).join(' ').toLowerCase();
+    if (cab.includes(MESES_LONGO[alvo.mes - 1]) && cab.includes(String(alvo.ano))) break;
+    const prox = page.locator('[class*=arrow-right], [class*=next], [aria-label*=ext]').last();
+    if (!(await prox.count())) break;
+    await prox.click().catch(() => {}); await esperar(500);
+  }
+  await celulaDoMes(page.locator('[class*=calendar] [class*=day]:visible, [role=gridcell]:visible').filter({ hasText: new RegExp(`^${alvo.dia}$`) }), alvo.dia).click().catch(() => {});
+  await esperar(900);
 }
