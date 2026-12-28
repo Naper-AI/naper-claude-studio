@@ -207,15 +207,17 @@ try {
     // não entra. Antes, o post saía sem ele, com o sinal de certo.
     const entrou = await porOProduto(page, c.nomeProduto, T, { esperar });
     if (!entrou.ok) {
-      r.recusaDoNome = entrou.recusa; r.foto = await foto('produto-nao-entrou.png');
+      if (entrou.recusa) r.recusaDoNome = entrou.recusa; r.foto = await foto('erro.png');
       await page.locator('[role=dialog]').last().getByRole('button', { name: T.cancel }).click({ timeout: 8000 }).catch(() => {}); await esperar(1000);
       await descartar(page);
-      await parar(12, { ok: false, parou: 'o produto não entrou no post: o TikTok não aceitou o nome do link. Nada foi postado.' });
+      await parar(12, { ok: false, parou: `o produto não entrou no post: ${entrou.motivo}. Nada foi postado.` });
     }
     if (entrou.nome !== c.nomeProduto) log('nome do link sem os símbolos que o TikTok recusa: ' + entrou.nome);
     await esperar(1500);
     r.produtoNoPost = (await page.getByText(T.addLink).first().locator('xpath=ancestor::div[2]').innerText().catch(() => '')).replace(/\s+/g, ' ').replace(/Add link Add|Adicionar link Adicionar/i, '').trim() || entrou.nome;
-    log('produto no carrinho: ' + r.produtoNoPost);
+    // A prova do lado de cá: o nome do link aparece na tela do post. Só registra (a tela muda de conta para conta); quem decide é a janela que fechou.
+    r.produtoConferido = r.produtoNoPost.includes(entrou.nome) && (await page.getByText(entrou.nome, { exact: true }).first().isVisible().catch(() => false));
+    log('produto no carrinho: ' + r.produtoNoPost + (r.produtoConferido ? '' : ' (o nome não apareceu na tela do post)'));
   } else {
     log('sem produto: o passo do produto foi pulado (o post.json pede semProduto: true)');
   }

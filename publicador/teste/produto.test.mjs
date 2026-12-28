@@ -9,18 +9,23 @@ const T = { add: /^\s*(\+?\s*Add|Adicionar)\s*$/i, cancel: /^\s*(Cancel|Cancelar
 
 /**
  * A última janela do "Add link" de mentira: o campo do nome e os botões "Cancel" e "Add". `recusa(nome)` = o TikTok não aceita esse nome, e a janela
- * fica aberta com o aviso; `demora` = quantas leituras depois do clique ela leva a fechar.
+ * fica aberta com o aviso; `demora` = quantas leituras depois do clique ela leva a fechar; `naLista` = por quantas leituras a tela ainda é a da lista de
+ * produtos (sem "Add", e com o campo da BUSCA no lugar do nome); `pisca` = uma leitura solta, logo depois do clique, que não vê a janela aberta.
  */
-function studio({ recusa = () => false, demora = 0 } = {}) {
-  const s = { aberta: true, nome: '', cliques: 0, faltam: null, esperas: 0 };
+function studio({ recusa = () => false, demora = 0, naLista = 0, pisca = false } = {}) {
+  const s = { aberta: true, nome: '', cliques: 0, faltam: null, naBusca: '', lista: naLista, piscou: false };
   const passa = () => { if (s.faltam !== null && s.faltam-- <= 0) { s.aberta = false; s.faltam = null; } return s.aberta; };
   const janela = {
     isVisible: async () => passa(),
     innerText: async () => `Add link\nProduct name\n${s.nome}\n${recusa(s.nome) ? 'Special characters are not supported' : ''}\nCancel\nAdd`,
-    locator: (sel) => { assert.equal(sel, 'input, textarea'); return { first: () => ({ fill: async (t) => { s.nome = t; } }) }; },
+    locator: (sel) => { assert.equal(sel, 'input, textarea'); return { first: () => ({ fill: async (t) => { if (s.lista > 0) s.naBusca = t; else s.nome = t; } }) }; },
     getByRole: (papel, { name }) => ({
-      isVisible: async () => s.aberta && (name.test('Add') || name.test('Cancel')),
-      click: async () => { assert.ok(name.test('Add'), 'só o Add é clicado'); s.cliques++; if (!recusa(s.nome)) s.faltam = demora; },
+      isVisible: async () => {
+        if (name.test('Add') && s.lista > 0) { s.lista--; return false; }
+        if (pisca && s.cliques === 1 && !s.piscou) { s.piscou = true; return false; }
+        return s.aberta && (name.test('Add') || name.test('Cancel'));
+      },
+      click: async () => { assert.ok(name.test('Add'), 'só o Add é clicado'); if (s.lista > 0) throw new Error('Timeout: não há Add na lista'); s.cliques++; if (!recusa(s.nome)) s.faltam = demora; },
     }),
   };
   const page = { estado: s, locator: (sel) => { assert.equal(sel, '[role=dialog]'); return { last: () => janela }; } };
@@ -75,6 +80,7 @@ test('🔑 a janela não fecha de jeito nenhum: NUNCA diz que entrou, e conta o 
   const page = studio({ recusa: () => true });
   const r = await porOProduto(page, 'Kit Legging & Top', T, rapido);
   assert.equal(r.ok, false);
+  assert.equal(r.motivo, 'o TikTok não aceitou o nome do link');
   assert.match(r.recusa, /Special characters/);
   assert.equal(page.estado.cliques, 2);
 });
@@ -85,4 +91,27 @@ test('sem símbolo nenhum e recusado: não repete o mesmo nome à toa, mas esper
   const r = await porOProduto(page, 'Kit Legging', T, rapido);
   assert.equal(r.ok, true);
   assert.equal(page.estado.cliques, 2);
+});
+
+test('🔑 o TikTok lento, ainda na lista de produtos: espera a janela do nome, e nada é escrito na busca', async () => {
+  const page = studio({ naLista: 12 });
+  const r = await porOProduto(page, 'Kit Legging + Short', T, rapido);
+  assert.deepEqual(r, { ok: true, nome: 'Kit Legging Short' });
+  assert.equal(page.estado.naBusca, '');
+  assert.equal(page.estado.cliques, 1);
+});
+
+test('🔑 a janela do nome nunca abre: sem "Add" na tela NÃO é "entrou"', async () => {
+  const page = studio({ naLista: Infinity });
+  const r = await porOProduto(page, 'Kit Legging', T, rapido);
+  assert.deepEqual(r, { ok: false, motivo: 'a janela do nome do link não abriu' });
+  assert.equal(page.estado.naBusca, '');
+  assert.equal(page.estado.cliques, 0);
+});
+
+test('🔑 uma leitura solta que não vê a janela não é "fechou": só vale em duas seguidas', async () => {
+  const page = studio({ recusa: () => true, pisca: true });
+  const r = await porOProduto(page, 'Kit Legging & Top', T, rapido);
+  assert.equal(r.ok, false);
+  assert.equal(page.estado.piscou, true);
 });

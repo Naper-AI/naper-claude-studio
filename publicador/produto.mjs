@@ -31,24 +31,32 @@ export const nomeDoLink = (nome) => limpar(nome, FORA_DO_NOME);
 export const nomeSimples = (nome) => limpar(nome, FORA_DO_SIMPLES);
 
 /**
- * Preenche o nome, clica em "Add" e espera a janela fechar (até `leituras` × `passoMs`). `{ ok: true, nome }` = o produto entrou, com esse nome.
- * `{ ok: false, recusa }` = a janela ficou aberta nas duas tentativas; `recusa` é o texto dela, para o registro. Nunca diz que entrou sem ver a janela fechar.
+ * Espera a janela do nome, preenche, clica em "Add" e espera a janela fechar. `{ ok: true, nome }` = o produto entrou, com esse nome.
+ * `{ ok: false, motivo }` = a janela do nome não abriu, ou ficou aberta nas duas tentativas (aí `recusa` traz o texto dela, para o registro).
+ *
+ *  · A JANELA DO NOME É A QUE TEM O "ADD". Com o TikTok lento, a tela ainda é a da lista de produtos: sem "Add", e com o campo da BUSCA no lugar do nome. Nada é
+ *    escrito antes de o "Add" aparecer (até `aberturas` × `passoMs`), e a falta dele nunca é lida como "fechou".
+ *  · FECHOU só vale em duas leituras seguidas: uma leitura solta que não vê a janela (a tela se redesenhando) não prova que o produto entrou.
  */
-export async function porOProduto(page, nome, T, { esperar = esperaPadrao, leituras = 20, passoMs = 300 } = {}) {
+export async function porOProduto(page, nome, T, { esperar = esperaPadrao, aberturas = 50, leituras = 20, passoMs = 300 } = {}) {
   const janela = () => page.locator('[role=dialog]').last();
   const aberta = async () => {
     const j = janela();
     return (await j.isVisible().catch(() => false)) && (await j.getByRole('button', { name: T.add }).isVisible().catch(() => false));
   };
+  let abriu = await aberta();
+  for (let i = 0; i < aberturas && !abriu; i++) { await esperar(passoMs); abriu = await aberta(); }
+  if (!abriu) return { ok: false, motivo: 'a janela do nome do link não abriu' };
   let recusa = '';
   for (const tentativa of [nomeDoLink(nome), nomeSimples(nome)]) {
     await janela().locator('input, textarea').first().fill(tentativa); await esperar(400);
     await janela().getByRole('button', { name: T.add }).click({ timeout: 8000 }).catch(() => {});
-    for (let i = 0; i < leituras; i++) {
-      if (!(await aberta())) return { ok: true, nome: tentativa };
+    for (let i = 0, fechadas = 0; i < leituras; i++) {
+      fechadas = (await aberta()) ? 0 : fechadas + 1;
+      if (fechadas === 2) return { ok: true, nome: tentativa };
       await esperar(passoMs);
     }
     recusa = (await janela().innerText().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 200);
   }
-  return { ok: false, recusa };
+  return { ok: false, motivo: 'o TikTok não aceitou o nome do link', recusa };
 }
