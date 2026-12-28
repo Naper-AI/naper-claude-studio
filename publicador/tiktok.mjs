@@ -18,6 +18,7 @@ import { capaSemTravar } from './capa.mjs';
 import { CHECAGEM_PULADA, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, chaveLigada, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, erroDaChecagem, esperaAChecagem, fimDoPrazo, marcarChaveDaChecagem, passoDaChave, sondarChaves, textoDaChave } from './checagem.mjs';
 import { estadoNaLista, exigenciasDaLinha, lerLinhaDoPost, medidaDaLista, procurarRolando, resultadoDaLista, somarRolagens } from './lista.mjs';
 import { SEM_PRODUTO, legendaBate, leituraDoPost } from './post.mjs';
+import { porOProduto } from './produto.mjs';
 import { ROTA_DO_POST, leituraDaRede } from './rede.mjs';
 
 const { flags, resto } = args();
@@ -202,11 +203,21 @@ try {
     if (await marca.count()) await marca.click({ force: true }); else await linha.click();
     await esperar(700);
     await dlg.getByRole('button', { name: T.next }).click(); await esperar(2500);
-    const d2 = page.locator('[role=dialog]').last();
-    await d2.locator('input, textarea').first().fill(c.nomeProduto); await esperar(400);
-    await d2.getByRole('button', { name: T.add }).click(); await esperar(2500);
-    r.produtoNoPost = (await page.getByText(T.addLink).first().locator('xpath=ancestor::div[2]').innerText().catch(() => '')).replace(/\s+/g, ' ').replace(/Add link Add|Adicionar link Adicionar/i, '').trim() || c.nomeProduto;
-    log('produto no carrinho: ' + r.produtoNoPost);
+    // O PRODUTO ENTRA, OU O POST NÃO SAI (28/12/2026, `produto.mjs`): o TikTok recusa alguns símbolos no nome do link, e aí a janela fica aberta e o produto
+    // não entra. Antes, o post saía sem ele, com o sinal de certo.
+    const entrou = await porOProduto(page, c.nomeProduto, T, { esperar });
+    if (!entrou.ok) {
+      if (entrou.recusa) r.recusaDoNome = entrou.recusa; r.foto = await foto('erro.png');
+      await page.locator('[role=dialog]').last().getByRole('button', { name: T.cancel }).click({ timeout: 8000 }).catch(() => {}); await esperar(1000);
+      await descartar(page);
+      await parar(12, { ok: false, parou: `o produto não entrou no post: ${entrou.motivo}. Nada foi postado.` });
+    }
+    if (entrou.nome !== c.nomeProduto) log('nome do link sem os símbolos que o TikTok recusa: ' + entrou.nome);
+    await esperar(1500);
+    r.produtoNoPost = (await page.getByText(T.addLink).first().locator('xpath=ancestor::div[2]').innerText().catch(() => '')).replace(/\s+/g, ' ').replace(/Add link Add|Adicionar link Adicionar/i, '').trim() || entrou.nome;
+    // A prova do lado de cá: o nome do link aparece na tela do post. Só registra (a tela muda de conta para conta); quem decide é a janela que fechou.
+    r.produtoConferido = r.produtoNoPost.includes(entrou.nome) && (await page.getByText(entrou.nome, { exact: true }).first().isVisible().catch(() => false));
+    log('produto no carrinho: ' + r.produtoNoPost + (r.produtoConferido ? '' : ' (o nome não apareceu na tela do post)'));
   } else {
     log('sem produto: o passo do produto foi pulado (o post.json pede semProduto: true)');
   }
