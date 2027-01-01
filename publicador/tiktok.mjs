@@ -312,6 +312,8 @@ try {
     r.avisoIA = 'não ligado: ' + motivo; r.foto = await foto('aviso-ia.png');
     await page.keyboard.press('Escape').catch(() => {}); await esperar(500);
     await descartar(page);
+    // PARA, e não segue sem a marca (01/01/2027): hoje só os vídeos da própria Naper mandam o campo, e quem pediu a marca não quer o vídeo no ar sem ela.
+    // No dia em que a marca for escolha da creator no aplicativo, a regra muda: o post segue sem ela e avisa.
     await parar(12, { ok: false, parou: paradaDoAvisoIA(motivo) });
   };
   if (pedeAvisoIA(c)) {
