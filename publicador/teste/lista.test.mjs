@@ -240,8 +240,9 @@ test('as exigências em si: a data E a hora juntas (nos dois idiomas), o fuso s�
   // A data, a hora e o FUSO vão juntos: a duração da capa não passa por horário, e a hora de 24 h não casa com o começo da de 12 h.
   assert.ok(EXIGENCIAS.exigir[0].includes('Dec 5 6:00 PM (GMT'), JSON.stringify(EXIGENCIAS.exigir[0]));
   assert.ok(EXIGENCIAS.exigir[0].includes('5 de dez 18:00 (GMT'), JSON.stringify(EXIGENCIAS.exigir[0]));
-  // 4 formas de data × 2 de hora, cada uma com e sem o ano no meio (a data de outro ano traz o ano).
-  assert.equal(EXIGENCIAS.exigir[0].length, 16);
+  // 4 formas de data × 2 de hora, cada uma com e sem o ano no meio (a data de outro ano traz o ano), e em português com "de" antes do ano.
+  assert.equal(EXIGENCIAS.exigir[0].length, 24);
+  assert.ok(EXIGENCIAS.exigir[0].includes('5 de dez de 2026 18:00 (GMT'), JSON.stringify(EXIGENCIAS.exigir[0]));
   assert.ok(EXIGENCIAS.exigir[0].includes('Dec 5, 2026 6:00 PM (GMT'), JSON.stringify(EXIGENCIAS.exigir[0]));
   assert.equal(EXIGENCIAS.ano, 2026);
   assert.deepEqual(EXIGENCIAS.exigir[1], ['(GMT']);

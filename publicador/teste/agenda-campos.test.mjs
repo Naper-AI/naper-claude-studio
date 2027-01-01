@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
 
-import { agendarPorCampos, escolherDataPorTexto, valoresDosCampos } from '../agenda-campos.mjs';
+import { agendarPorCampos, escolherDataPorTexto, temAData, valoresDosCampos } from '../agenda-campos.mjs';
 
 const CHROME = [
   process.env.CHROME_PATH,
@@ -162,3 +162,43 @@ for (const alvo of REPETIDOS.filter((a) => a.mes !== 12 || a.dia > 26)) {
     });
   });
 }
+
+/** A tela em PORTUGUÊS (conta do @naper.ai, 23/12/2026): "26 de dez de 2026", o calendário "Dezembro 2026", as setas em `.DatePicker__nav` e os dias em `.DatePicker__day`. */
+const LONGOS_PT = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+const CURTOS_PT = LONGOS_PT.map((m) => m.slice(0, 3).toLowerCase());
+const paginaEmPortugues = () => `<!doctype html><html><body><div>Quando publicar</div>
+<div id="data" class="TUXText">26 de dez de 2026</div>
+<div id="cal" role="dialog" style="display:none"><button class="DatePicker__nav" aria-label="Mês anterior" id="ant">&lt;</button><span id="titulo"></span><button class="DatePicker__nav" aria-label="Próximo mês" id="prox">&gt;</button><div id="dias"></div></div>
+<script>
+  const LONGOS = ${JSON.stringify(LONGOS_PT)}, CURTOS = ${JSON.stringify(CURTOS_PT)}; let mes = 11, ano = 2026;
+  const data = document.getElementById('data'), cal = document.getElementById('cal'), dias = document.getElementById('dias');
+  const celula = (d, ao) => { const b = document.createElement('button'); b.className = 'DatePicker__day'; b.textContent = String(d); if (ao) b.onclick = ao; dias.appendChild(b); };
+  function desenhar() { document.getElementById('titulo').textContent = LONGOS[mes] + ' ' + ano; dias.innerHTML = '';
+    const n = new Date(ano, mes + 1, 0).getDate(), antes = new Date(ano, mes, 1).getDay(), doAnterior = new Date(ano, mes, 0).getDate();
+    for (let d = doAnterior - antes + 1; d <= doAnterior; d++) celula(d);
+    for (let d = 1; d <= n; d++) celula(d, () => { data.textContent = d + ' de ' + CURTOS[mes] + ' de ' + ano; cal.style.display = 'none'; });
+    for (let d = 1; d <= 6 - new Date(ano, mes, n).getDay(); d++) celula(d); }
+  document.getElementById('prox').onclick = () => { mes += 1; if (mes > 11) { mes = 0; ano += 1; } desenhar(); };
+  document.getElementById('ant').onclick = () => { mes -= 1; if (mes < 0) { mes = 11; ano -= 1; } desenhar(); };
+  data.onclick = () => { cal.style.display = 'block'; desenhar(); };
+</script></body></html>`;
+
+for (const alvo of [{ ano: 2026, mes: 12, dia: 29 }, { ano: 2027, mes: 1, dia: 1 }, { ano: 2027, mes: 3, dia: 28 }]) {
+  test(`🔑 texto em português: o dia ${alvo.dia}/${alvo.mes}/${alvo.ano} é o do mês pedido`, { skip: !CHROME, timeout: 60000 }, async () => {
+    await comAba(paginaEmPortugues(), async (page) => {
+      await escolherDataPorTexto(page, alvo, rapido);
+      assert.equal(await page.locator('#data').innerText(), `${alvo.dia} de ${CURTOS_PT[alvo.mes - 1]} de ${alvo.ano}`);
+    });
+  });
+}
+
+test('🔑 a conferência da data: o dia 1 não passa pelo 11, 21 ou 31, em nenhuma das duas línguas', () => {
+  for (const outro of ['11', '21', '31']) {
+    assert.equal(temAData(`${outro} de dez de 2026 12:00`, '1 de dez de 2026'), false, outro);
+    assert.equal(temAData(`Dec ${outro}, 2026 12:00`, 'Dec 1, 2026'), false, outro);
+  }
+  assert.equal(temAData('12:00 1 de dez de 2026', '1 de dez de 2026'), true);
+  assert.equal(temAData('Dec 1, 2026 | 12:00', 'Dec 1, 2026'), true);
+  assert.equal(temAData('', '1 de dez de 2026'), false);
+  assert.equal(temAData('1 de dez de 2026', ''), false);
+});

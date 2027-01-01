@@ -28,6 +28,9 @@ export const dataIso = (alvo) => `${alvo.ano}-${String(alvo.mes).padStart(2, '0'
 
 const MESES_CURTO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MESES_LONGO = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+// A tela em português (23/12/2026, conta do @naper.ai): "23 de dez de 2026", o calendário "Dezembro 2026" e os dias em `.DatePicker__day`.
+const MESES_CURTO_PT = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const MESES_LONGO_PT = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 
 /**
  * A CÉLULA DO DIA NO MÊS PEDIDO (26/12/2026). A grade de um mês mostra também os dias vizinhos: dezembro de 2026 abre com o 29 e o 30 de novembro e fecha com o 1 e o 2 de
@@ -97,18 +100,28 @@ export async function agendarPorCampos(page, secao, alvo, { esperar = (ms) => ne
  * A data na tela ANTIGA: o texto ("Dec 26, 2026") que abre o calendário. Morava no `tiktok.mjs`; veio para cá para ter teste. Sem o texto na tela, ou já no dia pedido, não faz nada.
  * Não devolve nada: a conferência do `tiktok.mjs` lê o que ficou na tela e recusa se não for o pedido.
  */
+/** O texto do agendamento tem mesmo esta data? O dia não pode ser o fim de outro número: "1 de dez de 2026" está dentro de "31 de dez de 2026" (01/01/2027). Pura. */
+export function temAData(texto, data) {
+  const t = String(texto ?? ''); const d = String(data ?? '');
+  if (!d) return false;
+  for (let i = t.indexOf(d); i >= 0; i = t.indexOf(d, i + 1)) if (!/\d/.test(t[i - 1] ?? '') && !/\d/.test(t[i + d.length] ?? '')) return true;
+  return false;
+}
+
 export async function escolherDataPorTexto(page, alvo, { esperar = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
-  const campoData = page.getByText(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/).first();
+  const campoData = page.getByText(/^([A-Z][a-z]{2} \d{1,2}, \d{4}|\d{1,2} de [a-zç]{3}\.? de \d{4})$/).first();
   if (!(await campoData.count())) return;
-  if ((await campoData.innerText()).trim() === `${MESES_CURTO[alvo.mes - 1]} ${alvo.dia}, ${alvo.ano}`) return;
+  const atual = (await campoData.innerText()).trim();
+  if (atual === `${MESES_CURTO[alvo.mes - 1]} ${alvo.dia}, ${alvo.ano}` || atual.replace('.', '') === `${alvo.dia} de ${MESES_CURTO_PT[alvo.mes - 1]} de ${alvo.ano}`) return;
   await campoData.click(); await esperar(1000);
   for (let i = 0; i < 14; i++) {
     const cab = (await page.locator('[class*=calendar], [role=dialog], [role=grid]').allInnerTexts().catch(() => [])).join(' ').toLowerCase();
-    if (cab.includes(MESES_LONGO[alvo.mes - 1]) && cab.includes(String(alvo.ano))) break;
-    const prox = page.locator('[class*=arrow-right], [class*=next], [aria-label*=ext]').last();
+    if ((cab.includes(MESES_LONGO[alvo.mes - 1]) || cab.includes(MESES_LONGO_PT[alvo.mes - 1])) && cab.includes(String(alvo.ano))) break;
+    const navPt = page.locator('.DatePicker__nav[aria-label*=ext], .DatePicker__nav[aria-label*=róx]');
+    const prox = (await navPt.count()) ? navPt.last() : page.locator('[class*=arrow-right], [class*=next], [aria-label*=ext]').last();
     if (!(await prox.count())) break;
     await prox.click().catch(() => {}); await esperar(500);
   }
-  await celulaDoMes(page.locator('[class*=calendar] [class*=day]:visible, [role=gridcell]:visible').filter({ hasText: new RegExp(`^${alvo.dia}$`) }), alvo.dia).click().catch(() => {});
+  await celulaDoMes(page.locator('[class*=calendar] [class*=day]:visible, [role=gridcell]:visible, .DatePicker__day:visible').filter({ hasText: new RegExp(`^${alvo.dia}$`) }), alvo.dia).click().catch(() => {});
   await esperar(900);
 }

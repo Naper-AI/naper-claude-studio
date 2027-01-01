@@ -286,6 +286,8 @@ export function exigenciasDaLinha({ agendar, alvo, hoje }) {
         // A data de OUTRO ano vem com o ano no meio ("Jan 3, 2027, 10:00 AM (GMT-3)"): a partir de ~22/12, com o horizonte de 10 dias,
         // é a forma de todo agendado de janeiro (a revisão da c3, caso 15).
         if (ano) juntas.push(`${dia}, ${ano} ${hora} (GMT`);
+        // Na tela em português o ano vem com "de" no meio ("1 de jan de 2027, 12:00 (GMT-3)", visto em 23/12/2026 no @naper.ai).
+        if (ano) juntas.push(`${dia} de ${ano} ${hora} (GMT`);
       }
     }
     return { exigir: juntas.length > 0 ? [juntas, ['(GMT']] : [], proibir: [], ...(ano ? { ano } : {}) };
