@@ -13,12 +13,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { args, porta as qualPorta, conectar, esperar, motivoDoMinutoFora, sessaoDoTikTok } from './comum.mjs';
-import { agendarPorCampos, dataIso, ehDataIso, ehHora, valoresDosCampos } from './agenda-campos.mjs';
+import { agendarPorCampos, escolherDataPorTexto, dataIso, ehDataIso, ehHora, valoresDosCampos } from './agenda-campos.mjs';
 import { capaSemTravar } from './capa.mjs';
 import { CHECAGEM_PULADA, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, chaveLigada, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, erroDaChecagem, esperaAChecagem, fimDoPrazo, marcarChaveDaChecagem, passoDaChave, sondarChaves, textoDaChave } from './checagem.mjs';
 import { estadoNaLista, exigenciasDaLinha, lerLinhaDoPost, medidaDaLista, procurarRolando, resultadoDaLista, somarRolagens } from './lista.mjs';
 import { marcarChaveDoAvisoIA, paradaDoAvisoIA, passoDoAvisoIA, pedeAvisoIA } from './aviso-ia.mjs';
 import { SEM_PRODUTO, legendaBate, leituraDoPost } from './post.mjs';
+import { porOProduto } from './produto.mjs';
 import { ROTA_DO_POST, leituraDaRede } from './rede.mjs';
 
 const { flags, resto } = args();
@@ -58,8 +59,6 @@ r.video = path.basename(c.arquivo);
 
 const MESES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MESES_PT = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
-const MESES_LONGO_PT = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
-const MESES_LONGO = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 const rx = (...ts) => new RegExp('^\\s*(' + ts.join('|') + ')\\s*$', 'i');
 // Textos do TikTok Studio em inglês (?lang=en); alternativas em português quando conhecidas.
 const T = {
@@ -206,11 +205,21 @@ try {
     if (await marca.count()) await marca.click({ force: true }); else await linha.click();
     await esperar(700);
     await dlg.getByRole('button', { name: T.next }).click(); await esperar(2500);
-    const d2 = page.locator('[role=dialog]').last();
-    await d2.locator('input, textarea').first().fill(c.nomeProduto); await esperar(400);
-    await d2.getByRole('button', { name: T.add }).click(); await esperar(2500);
-    r.produtoNoPost = (await page.getByText(T.addLink).first().locator('xpath=ancestor::div[2]').innerText().catch(() => '')).replace(/\s+/g, ' ').replace(/Add link Add|Adicionar link Adicionar/i, '').trim() || c.nomeProduto;
-    log('produto no carrinho: ' + r.produtoNoPost);
+    // O PRODUTO ENTRA, OU O POST NÃO SAI (28/12/2026, `produto.mjs`): o TikTok recusa alguns símbolos no nome do link, e aí a janela fica aberta e o produto
+    // não entra. Antes, o post saía sem ele, com o sinal de certo.
+    const entrou = await porOProduto(page, c.nomeProduto, T, { esperar });
+    if (!entrou.ok) {
+      if (entrou.recusa) r.recusaDoNome = entrou.recusa; r.foto = await foto('erro.png');
+      await page.locator('[role=dialog]').last().getByRole('button', { name: T.cancel }).click({ timeout: 8000 }).catch(() => {}); await esperar(1000);
+      await descartar(page);
+      await parar(12, { ok: false, parou: `o produto não entrou no post: ${entrou.motivo}. Nada foi postado.` });
+    }
+    if (entrou.nome !== c.nomeProduto) log('nome do link sem os símbolos que o TikTok recusa: ' + entrou.nome);
+    await esperar(1500);
+    r.produtoNoPost = (await page.getByText(T.addLink).first().locator('xpath=ancestor::div[2]').innerText().catch(() => '')).replace(/\s+/g, ' ').replace(/Add link Add|Adicionar link Adicionar/i, '').trim() || entrou.nome;
+    // A prova do lado de cá: o nome do link aparece na tela do post. Só registra (a tela muda de conta para conta); quem decide é a janela que fechou.
+    r.produtoConferido = r.produtoNoPost.includes(entrou.nome) && (await page.getByText(entrou.nome, { exact: true }).first().isVisible().catch(() => false));
+    log('produto no carrinho: ' + r.produtoNoPost + (r.produtoConferido ? '' : ' (o nome não apareceu na tela do post)'));
   } else {
     log('sem produto: o passo do produto foi pulado (o post.json pede semProduto: true)');
   }
@@ -350,24 +359,7 @@ try {
       r.agendamento = `${dataNoCampo} ${horaNoCampo}`.trim();
       r.agendamentoConfere = dataNoCampo === dataIso(alvo) && horaNoCampo === `${alvo.hh}:${alvo.mm}`;
     } else {
-      const campoData = page.getByText(/^([A-Z][a-z]{2} \d{1,2}, \d{4}|\d{1,2} de [a-zç]{3,4}\.? de \d{4})$/i).first();
-      if (await campoData.count()) {
-        const atual = (await campoData.innerText()).trim();
-        if (atual !== alvoTxt && atual !== alvoTxtPt) {
-          await campoData.click(); await esperar(1000);
-          for (let i = 0; i < 14; i++) {
-            const cab = (await page.locator('[class*=calendar], [role=dialog], [role=grid]').allInnerTexts().catch(() => [])).join(' ').toLowerCase();
-            if ((cab.includes(MESES_LONGO[alvo.mes - 1]) || cab.includes(MESES_LONGO_PT[alvo.mes - 1])) && cab.includes(String(alvo.ano))) break;
-            const prox = (await page.locator('.DatePicker__nav[aria-label*=ext], .DatePicker__nav[aria-label*=róx]').count()) ? page.locator('.DatePicker__nav[aria-label*=ext], .DatePicker__nav[aria-label*=róx]').last() : page.locator('[class*=arrow-right], [class*=next], [aria-label*=ext]').last();
-            if (!(await prox.count())) break;
-            await prox.click().catch(() => {}); await esperar(500);
-          }
-          const dias = page.locator('[class*=calendar] [class*=day], [role=gridcell], .DatePicker__day').filter({ hasText: new RegExp('^' + alvo.dia + '$') });
-          // Na grade os dias do mês vizinho aparecem nas pontas (29 e 30 do mês anterior no começo, 1 e 2 do seguinte no fim).
-          await (alvo.dia >= 20 ? dias.last() : dias.first()).click().catch(() => {});
-          await esperar(900);
-        }
-      }
+      await escolherDataPorTexto(page, alvo, { esperar });
       /* naper-remendo-hora */ const campoHora = page.getByText(/^\d{2}:\d{2}$/).first();
       /* naper-remendo-hora */ const controleHora = campoHora.locator('xpath=ancestor-or-self::*[self::button or @role="combobox" or @role="button" or contains(@class,"elect")][1]');
       /* naper-remendo-hora */ const listaAbriu = async () => (await page.getByRole('option', { name: 'Hours ' + alvo.hh }).count()) > 0;
