@@ -100,6 +100,14 @@ export async function agendarPorCampos(page, secao, alvo, { esperar = (ms) => ne
  * A data na tela ANTIGA: o texto ("Dec 26, 2026") que abre o calendário. Morava no `tiktok.mjs`; veio para cá para ter teste. Sem o texto na tela, ou já no dia pedido, não faz nada.
  * Não devolve nada: a conferência do `tiktok.mjs` lê o que ficou na tela e recusa se não for o pedido.
  */
+/** O texto do agendamento tem mesmo esta data? O dia não pode ser o fim de outro número: "1 de dez de 2026" está dentro de "31 de dez de 2026" (01/01/2027). Pura. */
+export function temAData(texto, data) {
+  const t = String(texto ?? ''); const d = String(data ?? '');
+  if (!d) return false;
+  for (let i = t.indexOf(d); i >= 0; i = t.indexOf(d, i + 1)) if (!/\d/.test(t[i - 1] ?? '') && !/\d/.test(t[i + d.length] ?? '')) return true;
+  return false;
+}
+
 export async function escolherDataPorTexto(page, alvo, { esperar = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const campoData = page.getByText(/^([A-Z][a-z]{2} \d{1,2}, \d{4}|\d{1,2} de [a-zç]{3}\.? de \d{4})$/).first();
   if (!(await campoData.count())) return;

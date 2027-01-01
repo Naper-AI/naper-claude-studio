@@ -39,7 +39,9 @@ export function marcarChaveDoAvisoIA(doc) {
   const seletor = '[role=switch], input[type=checkbox]';
   const outras = /Disclose post content|Divulgar conte[uú]do|Content check lite|Verifica[cç][aã]o de conte[uú]do|Content disclosure and ads settings/i;
   for (const n of [...d.querySelectorAll('[data-naper-chave]')]) n.removeAttribute('data-naper-chave');
-  const el = [...d.querySelectorAll('body *')].find((n) => n.childElementCount === 0 && /AI-generated content|Conte[uú]do gerado por IA/i.test(n.textContent || ''));
+  // O rótulo é o texto INTEIRO do elemento, e nunca o da legenda: ela vem antes das opções e pode falar de "conteúdo gerado por IA" (01/01/2027).
+  const naLegenda = (n) => { for (let x = n; x; x = x.parentElement) { const e = x.getAttribute?.('contenteditable'); if (e !== null && e !== undefined && e !== 'false') return true; } return false; };
+  const el = [...d.querySelectorAll('body *')].find((n) => n.childElementCount === 0 && /^\s*(AI-generated content|Conte[uú]do gerado por IA)\s*$/i.test(n.textContent || '') && !naLegenda(n));
   if (!el) return { achou: false, motivo: 'sem texto' };
   let caixa = el.parentElement;
   for (let i = 0; i < 6 && caixa && caixa.querySelectorAll(seletor).length === 0; i++) caixa = caixa.parentElement;

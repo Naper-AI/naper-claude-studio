@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
 
-import { agendarPorCampos, escolherDataPorTexto, valoresDosCampos } from '../agenda-campos.mjs';
+import { agendarPorCampos, escolherDataPorTexto, temAData, valoresDosCampos } from '../agenda-campos.mjs';
 
 const CHROME = [
   process.env.CHROME_PATH,
@@ -191,3 +191,14 @@ for (const alvo of [{ ano: 2026, mes: 12, dia: 29 }, { ano: 2027, mes: 1, dia: 1
     });
   });
 }
+
+test('🔑 a conferência da data: o dia 1 não passa pelo 11, 21 ou 31, em nenhuma das duas línguas', () => {
+  for (const outro of ['11', '21', '31']) {
+    assert.equal(temAData(`${outro} de dez de 2026 12:00`, '1 de dez de 2026'), false, outro);
+    assert.equal(temAData(`Dec ${outro}, 2026 12:00`, 'Dec 1, 2026'), false, outro);
+  }
+  assert.equal(temAData('12:00 1 de dez de 2026', '1 de dez de 2026'), true);
+  assert.equal(temAData('Dec 1, 2026 | 12:00', 'Dec 1, 2026'), true);
+  assert.equal(temAData('', '1 de dez de 2026'), false);
+  assert.equal(temAData('1 de dez de 2026', ''), false);
+});

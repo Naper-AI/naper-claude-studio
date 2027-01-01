@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { args, porta as qualPorta, conectar, esperar, motivoDoMinutoFora, sessaoDoTikTok } from './comum.mjs';
-import { agendarPorCampos, escolherDataPorTexto, dataIso, ehDataIso, ehHora, valoresDosCampos } from './agenda-campos.mjs';
+import { agendarPorCampos, escolherDataPorTexto, dataIso, ehDataIso, ehHora, temAData, valoresDosCampos } from './agenda-campos.mjs';
 import { capaSemTravar } from './capa.mjs';
 import { CHECAGEM_PULADA, PAROU_CHECAGEM_DEMOROU, SEM_ESPERAR_A_CHECAGEM, chaveLigada, comRotulosDoDialogo, comSondaDasChaves, decisaoNoDialogo, desfechoDaChecagem, duracaoDaEspera, erroDaChecagem, esperaAChecagem, fimDoPrazo, marcarChaveDaChecagem, passoDaChave, sondarChaves, textoDaChave } from './checagem.mjs';
 import { estadoNaLista, exigenciasDaLinha, lerLinhaDoPost, medidaDaLista, procurarRolando, resultadoDaLista, somarRolagens } from './lista.mjs';
@@ -374,7 +374,7 @@ try {
       const m = page.getByRole('option', { name: 'Minutes ' + alvo.mm }); await m.scrollIntoViewIfNeeded(); await m.click(); await esperar(900);
       await page.getByText(T.quemVe).first().click().catch(() => {}); await esperar(700);
       r.agendamento = (await page.getByText(T.quando).first().locator('xpath=ancestor::div[3]').innerText().catch(() => '')).replace(/\s+/g, ' ').replace(/When to post Now Schedule /i, '').trim();
-      r.agendamentoConfere = (r.agendamento.includes(alvoTxt) || r.agendamento.includes(alvoTxtPt)) && r.agendamento.includes(`${alvo.hh}:${alvo.mm}`);
+      r.agendamentoConfere = (temAData(r.agendamento, alvoTxt) || temAData(r.agendamento, alvoTxtPt)) && r.agendamento.includes(`${alvo.hh}:${alvo.mm}`);
     }
     if (!r.agendamentoConfere) { r.foto = await foto('agendamento-errado.png'); await parar(6, { ok: false, parou: `o agendamento no TikTok ("${r.agendamento}") não bate com o pedido (${c.quando}). Nada foi postado.` }); }
   } else r.agendamento = 'agora';

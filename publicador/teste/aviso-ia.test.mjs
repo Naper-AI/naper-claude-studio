@@ -39,7 +39,7 @@ test('a parada diz que nada foi postado e começa pela frase fixa', () => {
 });
 
 /** Um DOM falso que entende os seletores da `marcarChaveDoAvisoIA` e marca atributos, como o navegador. */
-function dom({ ia = 'false', juntas = false, duas = false } = {}) {
+function dom({ ia = 'false', juntas = false, duas = false, legenda = null } = {}) {
   const no = (texto, filhos = [], attrs = {}) => {
     const n = { textContent: texto, childElementCount: filhos.length, parentElement: null, filhos, attrs };
     n.getAttribute = (k) => (k in n.attrs ? n.attrs[k] : null);
@@ -61,8 +61,10 @@ function dom({ ia = 'false', juntas = false, duas = false } = {}) {
   const areaIA = juntas ? no('AI-generated content', [no('AI-generated content')])
     : no('AI-generated content', [no('AI-generated content'), chaveIA, ...(duas ? [no('', [], { role: 'switch', 'aria-checked': 'false' })] : [])]);
   const areaDivulgar = no('Disclose post content', [no('Disclose post content'), chaveDivulgar]);
-  const corpo = no('', [no('AI-generated content Disclose post content', [areaIA, areaDivulgar])]);
-  return { doc: { querySelectorAll: (sel) => buscar(corpo, sel) }, chaveIA, chaveDivulgar };
+  const chaveDaLegenda = no('', [], { role: 'switch', 'aria-checked': 'true' });
+  const editor = legenda ? [no(legenda, [no(legenda, [no(legenda)], { contenteditable: 'true' }), chaveDaLegenda])] : [];
+  const corpo = no('', [...editor, no('AI-generated content Disclose post content', [areaIA, areaDivulgar])]);
+  return { doc: { querySelectorAll: (sel) => buscar(corpo, sel) }, chaveIA, chaveDivulgar, chaveDaLegenda };
 }
 
 test('a chave roda de verdade (num DOM falso): marca a chave certa e lê o estado', () => {
@@ -80,6 +82,15 @@ test('nunca a chave vizinha: sem chave própria, ou com duas, é "ambígua"; sem
     assert.equal('data-naper-chave' in chaveDivulgar.attrs, false);
   }
   assert.deepEqual(marcarChaveDoAvisoIA({ querySelectorAll: () => [] }), { achou: false, motivo: 'sem texto' });
+});
+
+test('🔑 a legenda que fala de conteúdo gerado por IA nunca é confundida com a chave (nem a frase solta, nem dentro de outra)', () => {
+  for (const legenda of ['Esse vídeo tem conteúdo gerado por IA', 'Conteúdo gerado por IA']) {
+    const { doc, chaveIA, chaveDaLegenda } = dom({ ia: 'false', legenda });
+    assert.deepEqual(marcarChaveDoAvisoIA(doc), { achou: true, estado: 'false' }, legenda);
+    assert.equal(chaveIA.attrs['data-naper-chave'], 'ia');
+    assert.equal('data-naper-chave' in chaveDaLegenda.attrs, false);
+  }
 });
 
 test('a função sobrevive à serialização do page.evaluate (nenhum nome de fora)', () => {
